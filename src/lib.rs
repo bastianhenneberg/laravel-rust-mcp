@@ -27,7 +27,9 @@ use laravel::prelude::*;
 
 pub use area::{Area, Areas, McpUser};
 pub use audit::{McpAction, Outcome, prune};
-pub use token::{AREA_CLOSED, AREAS_REQUIRED, Expiry, Issued, ListedToken, McpToken, NewToken, issue, tokens_of};
+pub use token::{
+    AREA_CLOSED, AREAS_REQUIRED, Expiry, Issued, ListedToken, McpToken, NewToken, issue, revoke_all_of, tokens_of,
+};
 pub use tool::{ARGUMENTS_UNREADABLE, Called, McpRequest, Tool, Tools, arguments};
 
 /// Registers the package's tables, the application's [areas](Area) and its [tools](Tool) for users of type `U`;

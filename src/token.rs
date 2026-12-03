@@ -200,6 +200,16 @@ pub async fn tokens_of(user: &impl McpUser) -> laravel::Result<Vec<McpToken>> {
         .await
 }
 
+/// Revokes every token of the user with the key `user_id`, such as when their password changes or their account goes:
+/// whoever held a token held it in their name. Returns how many there were.
+///
+/// # Errors
+///
+/// When the tokens can't be deleted.
+pub async fn revoke_all_of(user_id: i64) -> laravel::Result<u64> {
+    McpToken::query().filter(McpToken::user_id.eq(user_id)).delete().await
+}
+
 /// A token as a page lists it, with the URL that revokes it.
 #[derive(Debug, Serialize)]
 pub struct ListedToken {
