@@ -121,7 +121,8 @@ impl Tool<User> for ListNotes {
     }
 }
 
-/// Adds a note, or fails as its body asks: `hidden` as a record that isn't there, `boom` as a bug.
+/// Adds a note, or fails as its body asks: `hidden` as a record that isn't there, `forbidden` as a policy that
+/// refuses, `boom` as a bug.
 pub struct AddNote;
 
 impl Tool<User> for AddNote {
@@ -156,6 +157,7 @@ impl Tool<User> for AddNote {
             .await?;
             match note.body.as_str() {
                 "hidden" => return Err(laravel::abort(404)),
+                "forbidden" => return Err(laravel::abort(403)),
                 "boom" => return Err(std::io::Error::other("boom").into()),
                 _ => {}
             }

@@ -4,7 +4,7 @@ use common::{Note, User};
 use laravel::model::{create, update};
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
-use laravel_rust_mcp::{McpAction, McpToken, Outcome};
+use laravel_rust_mcp::{McpAction, McpToken, Outcome, prune};
 use serde_json::Value;
 
 const VERSION_META: &str = "io.modelcontextprotocol/protocolVersion";
@@ -307,6 +307,7 @@ async fn a_tool_does_its_work_and_every_write_is_logged(app: Application) -> lar
     );
     for (body, text) in [
         ("hidden", "[mcp.not_found] Not found."),
+        ("forbidden", "[mcp.forbidden] You may not do that."),
         ("boom", "[mcp.failed] Something went wrong."),
     ] {
         let refused = call(&app, &token, "notes_add", json!({ "body": body })).await;
@@ -323,7 +324,13 @@ async fn a_tool_does_its_work_and_every_write_is_logged(app: Application) -> lar
     let log = McpAction::query().order_by(McpAction::id.asc()).get().await?;
     assert_eq!(
         log.iter().map(|action| action.outcome).collect::<Vec<_>>(),
-        [Outcome::Done, Outcome::Invalid, Outcome::Denied, Outcome::Failed]
+        [
+            Outcome::Done,
+            Outcome::Invalid,
+            Outcome::Denied,
+            Outcome::Denied,
+            Outcome::Failed
+        ]
     );
     assert!(
         log.iter()
@@ -352,6 +359,68 @@ async fn the_last_use_is_noted_at_most_once_a_minute(app: Application) -> larave
     let first = McpToken::find_or_fail(id).await?.last_used_at.unwrap();
     rpc(&app, &token, "ping", json!({})).await.assert_ok();
     assert_eq!(McpToken::find_or_fail(id).await?.last_used_at, Some(first));
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn a_body_too_large_is_refused_before_anyone_signs_in(app: Application) -> laravel::Result<()> {
+    app.post("/mcp")
+        .header("content-type", "application/json")
+        .body(format!(
+            r#"{{"jsonrpc":"2.0","id":1,"method":"ping","params":{{"pad":"{}"}}}}"#,
+            "x".repeat(300 * 1024)
+        ))
+        .await
+        .assert_status(413);
+    app.delete("/mcp").await.assert_status(405);
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn the_applications_own_pages_may_call(app: Application) -> laravel::Result<()> {
+    let token = User::named("Ada").await?.token(&["notes"], false).await?;
+
+    app.post("/mcp")
+        .header("authorization", format!("Bearer {token}"))
+        .header("origin", laravel::url::to("/").trim_end_matches('/'))
+        .json(json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" }))
+        .await
+        .assert_ok();
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn a_token_makes_at_most_120_requests_a_minute(app: Application) -> laravel::Result<()> {
+    let token = User::named("Ada").await?.token(&["notes"], false).await?;
+    app.freeze_time();
+
+    for _ in 0..120 {
+        rpc(&app, &token, "ping", json!({})).await.assert_ok();
+    }
+
+    rpc(&app, &token, "ping", json!({})).await.assert_status(429);
+    app.travel(1.seconds());
+    rpc(&app, &token, "ping", json!({})).await.assert_ok();
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn pruning_deletes_only_older_entries(app: Application) -> laravel::Result<()> {
+    let token = User::named("Ada").await?.token(&["notes"], false).await?;
+    call(&app, &token, "notes_add", json!({ "body": "Milk" })).await;
+    call(&app, &token, "notes_add", json!({ "body": "Eggs" })).await;
+    let mut old = McpAction::query().order_by(McpAction::id.asc()).first_or_fail().await?;
+    update!(old {
+        created_at: laravel::now().minus(400.days()).timestamp()
+    })
+    .await?;
+
+    assert_eq!(prune(laravel::now().minus(365.days()).timestamp()).await?, 1);
+    assert_eq!(McpAction::query().count().await?, 1);
 
     Ok(())
 }
