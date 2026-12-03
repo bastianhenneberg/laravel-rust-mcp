@@ -70,6 +70,10 @@ impl<U: McpUser + 'static> Session<U> {
         let Some(id) = message.get("id").cloned() else {
             return StatusCode::ACCEPTED.into_response();
         };
+        // A request's id is text or a number, never null...
+        if !(id.is_string() || id.is_i64() || id.is_u64()) {
+            return error(None, &Value::Null, &invalid_request());
+        }
         let Some(method) = message.get("method").and_then(Value::as_str) else {
             return error(None, &id, &invalid_request());
         };

@@ -186,6 +186,13 @@ async fn what_isnt_a_single_request_gets_the_protocols_answer(app: Application) 
         .await
         .assert_status(400)
         .assert_json(json!({ "error": { "code": -32600 } }));
+    for id in [json!(null), json!(1.5), json!({ "a": 1 })] {
+        authorized(app.post("/mcp"))
+            .json(json!({ "jsonrpc": "2.0", "id": id, "method": "ping" }))
+            .await
+            .assert_status(400)
+            .assert_json(json!({ "id": null, "error": { "code": -32600 } }));
+    }
     authorized(app.post("/mcp"))
         .header("content-type", "application/json")
         .body("{not json")
