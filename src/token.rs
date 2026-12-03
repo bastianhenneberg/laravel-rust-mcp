@@ -72,9 +72,15 @@ impl McpToken {
     /// Notes that a client used the token, at most once a minute so that reading doesn't write on every request.
     pub(crate) async fn mark_used(&self) -> laravel::Result<()> {
         let now = laravel::now();
+        let recently = now.minus(1.minutes()).timestamp();
+        if self.last_used_at.is_some_and(|used| used >= recently) {
+            return Ok(());
+        }
+
+        // Another request may have noted it since this one read the token...
         McpToken::query()
             .filter(McpToken::id.eq(self.id))
-            .filter(McpToken::last_used_at.is_null() | McpToken::last_used_at.lt(now.minus(1.minutes()).timestamp()))
+            .filter(McpToken::last_used_at.is_null() | McpToken::last_used_at.lt(recently))
             .update()
             .last_used_at(now.timestamp())
             .await?;
