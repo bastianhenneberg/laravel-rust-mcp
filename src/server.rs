@@ -163,17 +163,18 @@ impl<U: McpUser + 'static> Session<U> {
             return Ok(self.answer(tool.call(&self.user, arguments).await).0);
         }
 
+        let logged = audit::loggable(&tool.input_schema(), &arguments);
         // The action and its entry in the log are written together, or neither is...
         let done = db::transaction(async |_| {
             let value = tool.call(&self.user, arguments.clone()).await?;
-            audit::record(&self.token, name, &arguments, Outcome::Done).await?;
+            audit::record(&self.token, name, &logged, Outcome::Done).await?;
             Ok(value)
         })
         .await;
         let failed = done.is_err();
         let (result, outcome) = self.answer(done);
         if failed {
-            audit::record(&self.token, name, &arguments, outcome)
+            audit::record(&self.token, name, &logged, outcome)
                 .await
                 .map_err(internal)?;
         }

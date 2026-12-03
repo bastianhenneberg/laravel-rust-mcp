@@ -82,8 +82,10 @@ found", `403` as a missing permission, `InvalidInput` as the messages by field, 
 which is reported and not shown.
 
 A tool that writes runs in a transaction together with its entry in `mcp_actions` (`McpAction`), and a call that
-fails is logged after the rollback. Passwords in the arguments are removed. Call `prune(before)` from a scheduled
-task to delete old entries.
+fails is logged after the rollback. The entry keeps only the arguments the tool's schema declares, without
+secrets (`password`, `secret`, `token`, `authorization` in a field's name, whatever the case), with long texts
+shortened and anything above 4 KB replaced by its size. Call `prune(before)` from a scheduled task to delete old
+entries.
 
 ## Tokens
 

@@ -3,7 +3,7 @@ use laravel::model::{create, model};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::token::McpToken;
 
@@ -20,7 +20,7 @@ pub struct McpAction {
     pub token_name: String,
     /// The tool, such as `users_update`.
     pub tool: String,
-    /// The arguments, with passwords removed.
+    /// The arguments the tool declares, without secrets, long texts shortened; see [`Tool::input_schema`](crate::Tool::input_schema).
     pub arguments: Json<Value>,
     /// How it ended.
     pub outcome: Outcome,
@@ -48,7 +48,7 @@ pub(crate) async fn record(token: &McpToken, tool: &str, arguments: &Value, outc
         token_id: Some(token.id),
         token_name: token.name.clone(),
         tool: tool.to_owned(),
-        arguments: Json(without_passwords(arguments)),
+        arguments: Json(arguments.clone()),
         outcome,
         created_at: laravel::now().timestamp(),
     })
@@ -69,22 +69,82 @@ pub async fn prune(before: Timestamp) -> laravel::Result<u64> {
         .await
 }
 
-fn without_passwords(arguments: &Value) -> Value {
-    match arguments {
+/// Words in a field's name that mark it as a secret, compared without regard to case.
+const SECRETS: [&str; 4] = ["password", "secret", "token", "authorization"];
+
+/// The longest text kept as it is, in characters.
+const LONGEST_TEXT: usize = 200;
+
+/// The most an entry keeps of the arguments, in bytes.
+const LARGEST_ENTRY: usize = 4 * 1024;
+
+/// The arguments as the log keeps them. Only the fields the tool's schema declares: a field the tool ignores would
+/// read as if it had been used, such as an email address a tool never changes. Secrets are removed, long texts
+/// shortened, and anything still larger than [`LARGEST_ENTRY`] is replaced by a note of its size, so a client
+/// can't fill the log.
+pub(crate) fn loggable(schema: &Value, arguments: &Value) -> Value {
+    let declared = schema.get("properties").and_then(Value::as_object);
+    let kept: serde_json::Map<String, Value> = arguments
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(name, _)| declared.is_some_and(|declared| declared.contains_key(*name)))
+        .map(|(name, value)| (name.clone(), shortened(name, value)))
+        .collect();
+    let kept = Value::Object(kept);
+
+    let size = kept.to_string().len();
+    if size > LARGEST_ENTRY {
+        return json!({ "[too large]": format!("{size} bytes") });
+    }
+
+    kept
+}
+
+fn shortened(name: &str, value: &Value) -> Value {
+    let name = name.to_lowercase();
+    if SECRETS.iter().any(|secret| name.contains(secret)) {
+        return Value::String("[removed]".to_owned());
+    }
+
+    match value {
         Value::Object(fields) => Value::Object(
             fields
                 .iter()
-                .map(|(name, value)| {
-                    let value = if name.contains("password") {
-                        Value::String("[removed]".to_owned())
-                    } else {
-                        without_passwords(value)
-                    };
-                    (name.clone(), value)
-                })
+                .map(|(name, value)| (name.clone(), shortened(name, value)))
                 .collect(),
         ),
-        Value::Array(items) => Value::Array(items.iter().map(without_passwords).collect()),
+        Value::Array(items) => Value::Array(items.iter().map(|item| shortened("", item)).collect()),
+        Value::String(text) if text.chars().count() > LONGEST_TEXT => {
+            let kept: String = text.chars().take(LONGEST_TEXT).collect();
+            let more = text.chars().count() - LONGEST_TEXT;
+            Value::String(format!("{kept}… [{more} more characters]"))
+        }
         other => other.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::loggable;
+
+    #[test]
+    fn long_texts_are_shortened_and_a_large_entry_becomes_its_size() {
+        let schema = json!({ "properties": { "body": {}, "tags": {} } });
+
+        let logged = loggable(&schema, &json!({ "body": "x".repeat(250), "tags": ["a"] }));
+        assert_eq!(
+            logged,
+            json!({ "body": format!("{}… [50 more characters]", "x".repeat(200)), "tags": ["a"] })
+        );
+
+        let tags: Vec<String> = (0..500).map(|tag| format!("tag {tag}")).collect();
+        let logged = loggable(&schema, &json!({ "body": "Milk", "tags": tags }));
+        assert_eq!(
+            logged.as_object().map(|entry| entry.contains_key("[too large]")),
+            Some(true)
+        );
     }
 }

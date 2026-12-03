@@ -85,7 +85,7 @@ pub struct Note {
 pub struct NewNote {
     #[validate(required, max_length(20))]
     body: String,
-    #[serde(default)]
+    #[serde(default, rename = "New_Password")]
     new_password: Option<String>,
 }
 
@@ -143,7 +143,11 @@ impl Tool<User> for AddNote {
     }
 
     fn input_schema(&self) -> Value {
-        json!({ "type": "object", "properties": { "body": { "type": "string" } }, "required": ["body"] })
+        json!({
+            "type": "object",
+            "properties": { "body": { "type": "string" }, "New_Password": { "type": "string" } },
+            "required": ["body"],
+        })
     }
 
     fn call<'a>(&'a self, user: &'a User, input: Value) -> Called<'a> {

@@ -285,7 +285,7 @@ async fn a_tool_does_its_work_and_every_write_is_logged(app: Application) -> lar
         &app,
         &token,
         "notes_add",
-        json!({ "body": "Milk", "new_password": "hunter2" }),
+        json!({ "body": "Milk", "New_Password": "hunter2", "email": "eve@example.com" }),
     )
     .await;
     assert_eq!(added.pointer("/result/isError"), Some(&json!(false)));
@@ -339,7 +339,8 @@ async fn a_tool_does_its_work_and_every_write_is_logged(app: Application) -> lar
     assert_eq!(log[0].token_name, "Laptop");
     assert_eq!(
         log[0].arguments.0,
-        json!({ "body": "Milk", "new_password": "[removed]" })
+        json!({ "body": "Milk", "New_Password": "[removed]" }),
+        "only what the tool declares is logged, and secrets whatever their case"
     );
 
     // A revoked token's entries stay, still naming it...
