@@ -1,0 +1,24 @@
+[package]
+name = "laravel-rust-mcp"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+description = "MCP for Laravel for Rust applications, with personal tokens that act with their user's own rights."
+license = "MIT"
+
+[lints]
+workspace = true
+
+# laravel::db::migrations! loads the migrations, no `mod` line does.
+[package.metadata.cargo-shear]
+ignored-paths = ["database/migrations/*.rs", "tests/migrations/*.rs"]
+
+[dependencies]
+laravel-rust = { version = "0.1", default-features = false, features = ["database", "inertia"] }
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.11"
+
+[dev-dependencies]
+laravel-rust = { version = "0.1", default-features = false, features = ["database", "database-postgres", "inertia"] }
+serde_json = "1"

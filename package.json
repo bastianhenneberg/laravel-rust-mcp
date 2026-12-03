@@ -1,0 +1,16 @@
+{
+    "name": "laravel-rust-mcp",
+    "version": "0.1.0",
+    "private": true,
+    "description": "Components for managing the personal MCP tokens of laravel-rust-mcp.",
+    "type": "module",
+    "exports": {
+        "./components/*": "./resources/js/components/*.tsx",
+        "./i18n": "./resources/js/i18n.ts",
+        "./ui": "./resources/js/ui.tsx"
+    },
+    "peerDependencies": {
+        "@inertiajs/react": "^3.0.0",
+        "react": "^19.0.0"
+    }
+}

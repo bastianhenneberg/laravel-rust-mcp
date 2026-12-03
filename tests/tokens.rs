@@ -1,0 +1,128 @@
+mod common;
+
+use common::{ADMIN, NOTES, User};
+use laravel::model::update;
+use laravel::testing::prelude::*;
+use laravel::validation::InvalidInput;
+use laravel_rust_mcp::{AREA_CLOSED, AREAS_REQUIRED, Areas, Expiry, ListedToken, McpToken, NewToken, issue, tokens_of};
+
+fn new_token(areas: &[&str]) -> NewToken {
+    NewToken {
+        name: "Laptop".to_owned(),
+        expiry: Expiry::Quarter,
+        read_only: false,
+        areas: areas.iter().map(|&area| area.to_owned()).collect(),
+    }
+}
+
+#[laravel::test(app = common::create)]
+async fn a_token_is_found_by_its_id_and_keeps_only_a_hash_of_its_secret(_app: Application) -> laravel::Result<()> {
+    let ada = User::named("Ada").await?;
+
+    let issued = issue(&ada, new_token(&["notes"])).await?;
+
+    let secret = issued.plain.strip_prefix(&format!("cm_{}_", issued.token.id)).unwrap();
+    assert_eq!(secret.len(), 40);
+    let stored = McpToken::find_or_fail(issued.token.id).await?;
+    assert!(stored.has_secret(secret));
+    assert!(!stored.has_secret(&secret.replace(&secret[..1], "#")));
+    assert!(!stored.has_secret(""));
+    assert_eq!(stored.user_id, ada.id);
+    assert_eq!(stored.areas.0, ["notes"]);
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn a_token_expires_as_chosen(_app: Application) -> laravel::Result<()> {
+    let ada = User::named("Ada").await?;
+
+    for (expiry, days) in [
+        (Expiry::Month, Some(30)),
+        (Expiry::Year, Some(365)),
+        (Expiry::Never, None),
+    ] {
+        let token = issue(
+            &ada,
+            NewToken {
+                expiry,
+                ..new_token(&["notes"])
+            },
+        )
+        .await?
+        .token;
+        let lasts = token
+            .expires_at
+            .map(|at| (at.as_second() - laravel::now().timestamp().as_second() + 60) / 86_400);
+
+        assert_eq!(lasts, days, "{expiry:?}");
+    }
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn a_token_reaches_only_areas_its_owner_may_use(_app: Application) -> laravel::Result<()> {
+    let ada = User::named("Ada").await?;
+
+    for (areas, error) in [
+        (&[][..], AREAS_REQUIRED),
+        (&["admin"][..], AREA_CLOSED),
+        (&["notes", "billing"][..], AREA_CLOSED),
+    ] {
+        let refused = issue(&ada, new_token(areas)).await.unwrap_err();
+
+        assert_eq!(
+            refused.downcast_ref::<InvalidInput>(),
+            Some(&InvalidInput::new().with("areas", error)),
+            "{areas:?}"
+        );
+    }
+    assert!(tokens_of(&ada).await?.is_empty());
+
+    let mut ada = ada;
+    update!(ada { is_admin: true }).await?;
+    issue(&ada, new_token(&["notes", "admin"])).await?;
+    let areas = laravel::resolve::<Areas>().await?;
+    assert_eq!(areas.open_to(&ada).await?, [NOTES, ADMIN]);
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn tokens_are_listed_newest_first_with_what_they_reach(_app: Application) -> laravel::Result<()> {
+    let ada = User::named("Ada").await?;
+    let bob = User::named("Bob").await?;
+    issue(
+        &ada,
+        NewToken {
+            name: "Alt".to_owned(),
+            ..new_token(&["notes"])
+        },
+    )
+    .await?;
+    issue(
+        &ada,
+        NewToken {
+            name: "Neu".to_owned(),
+            ..new_token(&["notes"])
+        },
+    )
+    .await?;
+    issue(&bob, new_token(&["notes"])).await?;
+
+    let tokens = tokens_of(&ada).await?;
+    assert_eq!(
+        tokens.iter().map(|token| token.name.as_str()).collect::<Vec<_>>(),
+        ["Neu", "Alt"]
+    );
+
+    let areas = laravel::resolve::<Areas>().await?;
+    let listed = serde_json::to_value(ListedToken::new(tokens[0].clone(), &areas, "/revoke".to_owned()))?;
+    assert_eq!(listed["areas"], json!([{ "name": "notes", "label": "Notes" }]));
+    assert_eq!(listed["expired"], false);
+    assert_eq!(listed["revoke"], "/revoke");
+    assert!(listed.get("secret_hash").is_none());
+
+    Ok(())
+}

@@ -1,0 +1,115 @@
+import { usePage } from '@inertiajs/react';
+
+type Translations = { [key: string]: string | Translations };
+
+// The package's own wording. An application overrides any of it under the same key in the
+// translations it shares with every page...
+const en = {
+    'mcp.tokens.title': 'MCP access',
+    'mcp.tokens.description':
+        'Personal tokens that let an MCP client such as Claude Code work in your name. A token can never do more than you.',
+    'mcp.tokens.empty': 'No tokens yet.',
+    'mcp.tokens.new': 'New token',
+    'mcp.tokens.create_title': 'New MCP token',
+    'mcp.tokens.create_description': 'The token is shown exactly once afterwards. Confirm with your password.',
+    'mcp.tokens.name': 'Name',
+    'mcp.tokens.name_hint': 'How you will recognise it, such as “Claude Code laptop”.',
+    'mcp.tokens.expiry': 'Valid for',
+    'mcp.tokens.expiries.month': '30 days',
+    'mcp.tokens.expiries.quarter': '90 days',
+    'mcp.tokens.expiries.year': '1 year',
+    'mcp.tokens.expiries.never': 'No expiry',
+    'mcp.tokens.read_only': 'Read only',
+    'mcp.tokens.read_only_hint': 'The token can’t change anything.',
+    'mcp.tokens.areas': 'Areas',
+    'mcp.tokens.areas_hint': 'The token reaches only these areas, and only as far as you may yourself.',
+    'mcp.tokens.opt_in_hint': 'Only tick this if the token really needs it.',
+    'mcp.tokens.password': 'Your password',
+    'mcp.tokens.cancel': 'Cancel',
+    'mcp.tokens.create': 'Create token',
+    'mcp.tokens.shown_title': 'Token “:name”',
+    'mcp.tokens.shown_hint': 'Copy it now: it won’t be shown again.',
+    'mcp.tokens.copy': 'Copy token',
+    'mcp.tokens.done': 'Done',
+    'mcp.tokens.created_at': 'Created :date',
+    'mcp.tokens.last_used': 'last used :date',
+    'mcp.tokens.never_used': 'never used',
+    'mcp.tokens.expires': 'valid until :date',
+    'mcp.tokens.never_expires': 'no expiry',
+    'mcp.tokens.expired': 'Expired',
+    'mcp.tokens.revoke': 'Revoke',
+    'mcp.tokens.revoke_label': 'Revoke token “:name”',
+    'mcp.tokens.revoke_title': 'Revoke token “:name”?',
+    'mcp.tokens.revoke_description': 'Clients using this token lose access right away.',
+} as const;
+
+/** A text of the package, such as `mcp.tokens.title`. */
+export type MessageKey = keyof typeof en;
+
+const de: Record<MessageKey, string> = {
+    'mcp.tokens.title': 'MCP-Zugänge',
+    'mcp.tokens.description':
+        'Persönliche Tokens, mit denen ein MCP-Client wie Claude Code in deinem Namen arbeitet. Ein Token kann nie mehr als du.',
+    'mcp.tokens.empty': 'Noch kein Token.',
+    'mcp.tokens.new': 'Neues Token',
+    'mcp.tokens.create_title': 'Neues MCP-Token',
+    'mcp.tokens.create_description': 'Das Token wird danach genau einmal angezeigt. Bestätige mit deinem Passwort.',
+    'mcp.tokens.name': 'Name',
+    'mcp.tokens.name_hint': 'Woran du es wiedererkennst, etwa „Claude Code Laptop“.',
+    'mcp.tokens.expiry': 'Gültig',
+    'mcp.tokens.expiries.month': '30 Tage',
+    'mcp.tokens.expiries.quarter': '90 Tage',
+    'mcp.tokens.expiries.year': '1 Jahr',
+    'mcp.tokens.expiries.never': 'Unbegrenzt',
+    'mcp.tokens.read_only': 'Nur lesen',
+    'mcp.tokens.read_only_hint': 'Das Token kann nichts ändern.',
+    'mcp.tokens.areas': 'Bereiche',
+    'mcp.tokens.areas_hint': 'Das Token reicht nur in diese Bereiche, und nur so weit, wie du selbst darfst.',
+    'mcp.tokens.opt_in_hint': 'Nur ankreuzen, wenn das Token das wirklich braucht.',
+    'mcp.tokens.password': 'Dein Passwort',
+    'mcp.tokens.cancel': 'Abbrechen',
+    'mcp.tokens.create': 'Token erstellen',
+    'mcp.tokens.shown_title': 'Token „:name“',
+    'mcp.tokens.shown_hint': 'Kopiere es jetzt: Es wird nicht noch einmal angezeigt.',
+    'mcp.tokens.copy': 'Token kopieren',
+    'mcp.tokens.done': 'Fertig',
+    'mcp.tokens.created_at': 'Erstellt am :date',
+    'mcp.tokens.last_used': 'zuletzt benutzt am :date',
+    'mcp.tokens.never_used': 'noch nie benutzt',
+    'mcp.tokens.expires': 'gültig bis :date',
+    'mcp.tokens.never_expires': 'unbegrenzt gültig',
+    'mcp.tokens.expired': 'Abgelaufen',
+    'mcp.tokens.revoke': 'Widerrufen',
+    'mcp.tokens.revoke_label': 'Token „:name“ widerrufen',
+    'mcp.tokens.revoke_title': 'Token „:name“ widerrufen?',
+    'mcp.tokens.revoke_description': 'Clients mit diesem Token verlieren sofort den Zugang.',
+};
+
+export const messages: Record<string, Record<MessageKey, string>> = { en, de };
+
+function shared(translations: Translations | undefined, key: string): string | undefined {
+    let found: string | Translations | undefined = translations;
+
+    for (const segment of key.split('.')) {
+        found = typeof found === 'object' ? found[segment] : undefined;
+    }
+
+    return typeof found === 'string' ? found : undefined;
+}
+
+export function useTranslation() {
+    const { locale, translations } = usePage<{ locale?: string; translations?: Translations }>().props;
+    const language = locale?.split('-')[0] ?? 'en';
+
+    return {
+        locale: language,
+        t: (key: MessageKey, replace: Record<string, string | number> = {}) =>
+            Object.entries(replace).reduce(
+                (result, [name, value]) => result.replaceAll(`:${name}`, String(value)),
+                shared(translations, key) ?? (messages[language] ?? en)[key],
+            ),
+        // An application declares its areas with a label that is either the text itself or the key of its
+        // translation...
+        label: (label: string) => shared(translations, label) ?? label,
+    };
+}

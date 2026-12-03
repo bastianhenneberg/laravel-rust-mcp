@@ -1,0 +1,121 @@
+import { router, usePage } from '@inertiajs/react';
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vite-plus/test';
+
+import { type McpSection, McpTokenList, McpTokensSection } from '../../components/McpTokens';
+import { type MessageKey, messages } from '../../i18n';
+import { Ui } from '../ui';
+
+const post = vi.spyOn(router, 'post');
+const remove = vi.spyOn(router, 'delete');
+
+const token = {
+    name: 'Claude Code Laptop',
+    areas: [
+        { name: 'notes', label: 'Notes' },
+        { name: 'contacts', label: 'crm.contacts' },
+    ],
+    read_only: true,
+    created_at: '2026-12-01T10:00:00Z',
+    last_used_at: null,
+    expires_at: '2027-03-01T10:00:00Z',
+    expired: false,
+    revoke: '/profile/mcp-tokens/7',
+};
+
+const mcp: McpSection = {
+    tokens: [token],
+    areas: [
+        { name: 'notes', label: 'Notes', preselected: true },
+        { name: 'admin', label: 'Administration', preselected: false },
+    ],
+    expiries: ['month', 'quarter', 'year', 'never'],
+    action: '/profile/mcp-tokens',
+};
+
+describe.each(['de', 'en'])('MCP tokens (%s)', (locale) => {
+    const t = (key: string, replace: Record<string, string> = {}) =>
+        Object.entries(replace).reduce(
+            (text, [name, value]) => text.replaceAll(`:${name}`, value),
+            messages[locale][`mcp.tokens.${key}` as MessageKey],
+        );
+
+    function renderSection(section: McpSection = mcp, flash: Record<string, unknown> = {}) {
+        vi.mocked(usePage).mockReturnValue({
+            props: { locale, errors: {}, translations: { crm: { contacts: 'Kontakte' } } },
+            flash,
+        } as unknown as ReturnType<typeof usePage>);
+        render(<McpTokensSection mcp={section} />, { wrapper: Ui });
+
+        return userEvent.setup();
+    }
+
+    it('lists the tokens with what they reach, in the application’s words, and says when there are none', () => {
+        renderSection();
+
+        expect(screen.getByText(token.name)).toBeTruthy();
+        expect(screen.getByText(t('read_only'))).toBeTruthy();
+        expect(screen.getByText('Notes')).toBeTruthy();
+        expect(screen.getByText('Kontakte')).toBeTruthy();
+        expect(screen.getByText(new RegExp(t('never_used')))).toBeTruthy();
+
+        render(<McpTokenList tokens={[]} />, { wrapper: Ui });
+        expect(screen.getByText(t('empty'))).toBeTruthy();
+    });
+
+    it('makes a token with the usual areas ticked and the others only on request, after the password', async () => {
+        const user = renderSection();
+
+        await user.click(screen.getByRole('button', { name: t('new') }));
+        const dialog = screen.getByRole('dialog', { name: t('create_title') });
+        const create = within(dialog).getByRole('button', { name: t('create') }) as HTMLButtonElement;
+
+        expect((within(dialog).getByLabelText('Notes') as HTMLInputElement).checked).toBe(true);
+        expect((within(dialog).getByLabelText('Administration') as HTMLInputElement).checked).toBe(false);
+        expect(within(dialog).getByText(t('opt_in_hint'))).toBeTruthy();
+        expect(create.disabled).toBe(true);
+
+        await user.type(within(dialog).getByLabelText(t('name')), 'Laptop');
+        await user.click(within(dialog).getByLabelText('Administration'));
+        await user.click(within(dialog).getByLabelText(t('read_only')));
+        await user.type(within(dialog).getByLabelText(t('password')), 'geheim');
+        await user.click(create);
+
+        expect(post).toHaveBeenCalledWith(
+            mcp.action,
+            {
+                name: 'Laptop',
+                expiry: 'quarter',
+                read_only: true,
+                areas: ['notes', 'admin'],
+                current_password: 'geheim',
+            },
+            expect.anything(),
+        );
+    });
+
+    it('shows a new token once, until its owner has it', async () => {
+        const plain = 'cm_7_abcdefghijklmnopqrstuvwxyz0123456789ABCD';
+        const user = renderSection(mcp, { mcp_token: { name: token.name, plain } });
+
+        expect(screen.getByText(t('shown_title', { name: token.name }))).toBeTruthy();
+        expect(screen.getByText(plain)).toBeTruthy();
+
+        await user.click(screen.getByRole('button', { name: t('done') }));
+
+        expect(screen.queryByText(plain)).toBeNull();
+    });
+
+    it('revokes a token only once confirmed', async () => {
+        const user = renderSection();
+
+        await user.click(screen.getByRole('button', { name: t('revoke_label', { name: token.name }) }));
+        const dialog = screen.getByRole('dialog', { name: t('revoke_title', { name: token.name }) });
+        expect(remove).not.toHaveBeenCalled();
+
+        await user.click(within(dialog).getByRole('button', { name: t('revoke') }));
+
+        expect(remove).toHaveBeenCalledWith(token.revoke, expect.anything());
+    });
+});

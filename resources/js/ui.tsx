@@ -1,0 +1,75 @@
+import { type ComponentProps, type ComponentType, createContext, type ReactNode, useContext } from 'react';
+
+/**
+ * The application's own components, which the package's components are built from, so they look and behave like
+ * the rest of the application. The shapes are shadcn/ui's, plus a few an application has anyway: a section of a
+ * settings page, a dialog that asks before a change, a password field and a button that copies a text.
+ */
+export interface McpComponents {
+    FormSection: ComponentType<{ id?: string; title: string; description?: string; children: ReactNode }>;
+    FormActions: ComponentType<{ children: ReactNode }>;
+    Button: ComponentType<
+        ComponentProps<'button'> & { variant?: 'default' | 'outline' | 'destructive'; size?: 'default' | 'sm' }
+    >;
+    Badge: ComponentType<{ variant?: 'secondary' | 'outline' | 'destructive'; children: ReactNode }>;
+    Field: ComponentType<{ 'data-invalid'?: boolean; orientation?: 'horizontal'; children: ReactNode }>;
+    FieldContent: ComponentType<{ children: ReactNode }>;
+    FieldDescription: ComponentType<ComponentProps<'p'>>;
+    FieldError: ComponentType<{ children?: ReactNode }>;
+    FieldLabel: ComponentType<ComponentProps<'label'>>;
+    FieldSet: ComponentType<ComponentProps<'fieldset'> & { 'data-invalid'?: boolean }>;
+    FieldLegend: ComponentType<{ variant?: 'legend' | 'label'; children: ReactNode }>;
+    Input: ComponentType<ComponentProps<'input'>>;
+    Label: ComponentType<ComponentProps<'label'>>;
+    RadioGroup: ComponentType<{
+        value: string;
+        onValueChange: (value: string) => void;
+        className?: string;
+        children: ReactNode;
+    }>;
+    RadioGroupItem: ComponentType<{ value: string }>;
+    Checkbox: ComponentType<{
+        id: string;
+        checked: boolean;
+        onCheckedChange: (checked: boolean | 'indeterminate') => void;
+        'aria-describedby'?: string;
+    }>;
+    ConfirmDialog: ComponentType<{
+        open: boolean;
+        title: string;
+        description: string;
+        cancel: string;
+        confirm: string;
+        destructive?: boolean;
+        ready: boolean;
+        processing: boolean;
+        onCancel: () => void;
+        onConfirm: () => void;
+        children?: ReactNode;
+    }>;
+    PasswordField: ComponentType<{
+        id: string;
+        label: string;
+        value: string;
+        onChange: (value: string) => void;
+        error?: string;
+    }>;
+    CopyButton: ComponentType<{ text: string; label: string }>;
+}
+
+const Components = createContext<McpComponents | null>(null);
+
+/** Hands the application's components to every component of the package below it. */
+export function McpUi({ components, children }: { components: McpComponents; children: ReactNode }) {
+    return <Components.Provider value={components}>{children}</Components.Provider>;
+}
+
+export function useComponents(): McpComponents {
+    const components = useContext(Components);
+
+    if (!components) {
+        throw new Error('laravel-rust-mcp: render its components inside <McpUi components={…}>.');
+    }
+
+    return components;
+}
