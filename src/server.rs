@@ -247,8 +247,8 @@ async fn authenticate<U: McpUser>(request: &Request) -> laravel::Result<Option<(
         return Ok(Some((token, user)));
     }
 
-    // Only failures count, per address: a secret of 40 random characters can't be guessed anyway, so the limit
-    // keeps the load of guessing down without costing a working client a query...
+    // Only failures count, per address: the limit slows guessing down, which a secret of 40 random characters
+    // resists anyway, and costs a working client nothing. Each guess still costs the lookup of its token...
     rate_limit::attempt(&format!("mcp-auth:{}", request.ip()), Limit::per_minute(30)).await??;
 
     Ok(None)
