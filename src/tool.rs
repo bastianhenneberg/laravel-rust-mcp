@@ -77,6 +77,10 @@ impl<U: McpUser> fmt::Debug for Tools<U> {
     }
 }
 
+/// The error under `arguments` when they don't fit the tool's schema, such as text where a number belongs.
+/// Translate it by this text.
+pub const ARGUMENTS_UNREADABLE: &str = "The arguments don't fit the tool's schema.";
+
 /// A tool's arguments as `T`, checked by `T`'s rules as a form would be.
 ///
 /// Rules that need a request don't run here, such as `authorize`, `current_password` or one that reads the route:
@@ -84,7 +88,7 @@ impl<U: McpUser> fmt::Debug for Tools<U> {
 ///
 /// # Errors
 ///
-/// [`InvalidInput`] when the arguments don't fit `T` or break its rules.
+/// [`InvalidInput`] when the arguments don't fit `T`, with [`ARGUMENTS_UNREADABLE`], or break its rules.
 pub async fn arguments<T: DeserializeOwned + Validate + Sync>(arguments: Value) -> laravel::Result<T> {
     let arguments = if arguments.is_null() {
         Value::Object(serde_json::Map::new())
@@ -92,7 +96,7 @@ pub async fn arguments<T: DeserializeOwned + Validate + Sync>(arguments: Value) 
         arguments
     };
     let input: T =
-        serde_json::from_value(arguments).map_err(|error| InvalidInput::new().with("arguments", error.to_string()))?;
+        serde_json::from_value(arguments).map_err(|_| InvalidInput::new().with("arguments", ARGUMENTS_UNREADABLE))?;
     input.validate().await?;
 
     Ok(input)
