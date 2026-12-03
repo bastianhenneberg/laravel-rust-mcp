@@ -81,6 +81,9 @@ that need a request, such as `current_password`, don't run). Errors become the c
 found", `403` as a missing permission, `InvalidInput` as the messages by field, anything else as an internal error,
 which is reported and not shown.
 
+`call` also gets the request the call came in, as `McpRequest`. Its `extract::<T>()` gives what a handler would get
+as a parameter of type `T`, such as `Passwords<User>` to send a link.
+
 A tool that writes runs in a transaction together with its entry in `mcp_actions` (`McpAction`), and a call that
 fails is logged after the rollback. The entry keeps only the arguments the tool's schema declares, without
 secrets (`password`, `secret`, `token`, `authorization` in a field's name, whatever the case), with long texts

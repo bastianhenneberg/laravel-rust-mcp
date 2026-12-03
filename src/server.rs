@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use laravel::axum::http::request::Parts;
 use laravel::db;
 use laravel::prelude::*;
 use laravel::rate_limit::{self, Limit};
@@ -14,7 +15,7 @@ use serde_json::{Map, Value};
 use crate::area::{Areas, McpUser};
 use crate::audit::{self, Outcome};
 use crate::token::McpToken;
-use crate::tool::{Tool, Tools};
+use crate::tool::{McpRequest, Tool, Tools};
 
 /// The versions that carry their version in every request, in order of preference.
 const STATELESS: [ProtocolVersion; 1] = [ProtocolVersion::V_2026_07_28];
@@ -23,7 +24,7 @@ const INITIALIZED: [ProtocolVersion; 2] = [ProtocolVersion::V_2025_11_25, Protoc
 const VERSION_META: &str = "io.modelcontextprotocol/protocolVersion";
 
 /// Answers every MCP request at the route [`routes`](crate::routes) gives it.
-pub(crate) async fn serve<U: McpUser + 'static>(request: Request) -> laravel::Result<Response> {
+pub(crate) async fn serve<U: McpUser + 'static>(parts: Parts, request: Request) -> laravel::Result<Response> {
     if !same_origin(&request) {
         return Ok(StatusCode::FORBIDDEN.into_response());
     }
@@ -41,6 +42,7 @@ pub(crate) async fn serve<U: McpUser + 'static>(request: Request) -> laravel::Re
         user,
         tools: Tools::clone(&*laravel::resolve::<Tools<U>>().await?),
         areas: Areas::clone(&*laravel::resolve::<Areas>().await?),
+        request: McpRequest::new(parts),
     };
 
     Ok(session.user.speaking(session.respond(&request)).await)
@@ -51,6 +53,7 @@ struct Session<U: McpUser + 'static> {
     user: U,
     tools: Tools<U>,
     areas: Areas,
+    request: McpRequest,
 }
 
 impl<U: McpUser + 'static> Session<U> {
@@ -164,13 +167,13 @@ impl<U: McpUser + 'static> Session<U> {
         };
 
         if !tool.writes() {
-            return Ok(self.answer(tool.call(&self.user, arguments).await).0);
+            return Ok(self.answer(tool.call(&self.user, arguments, &self.request).await).0);
         }
 
         let logged = audit::loggable(&tool.input_schema(), &arguments);
         // The action and its entry in the log are written together, or neither is...
         let done = db::transaction(async |_| {
-            let value = tool.call(&self.user, arguments.clone()).await?;
+            let value = tool.call(&self.user, arguments.clone(), &self.request).await?;
             audit::record(&self.token, name, &logged, Outcome::Done).await?;
             Ok(value)
         })

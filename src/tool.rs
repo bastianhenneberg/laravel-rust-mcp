@@ -3,6 +3,8 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
+use laravel::axum::extract::FromRequestParts;
+use laravel::axum::http::request::Parts;
 use laravel::validation::{InvalidInput, Validate};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -38,8 +40,35 @@ pub trait Tool<U: McpUser>: Send + Sync + 'static {
     /// The JSON Schema of its arguments: an object, with `required` naming the fields it needs.
     fn input_schema(&self) -> Value;
 
-    /// Does it as `user`.
-    fn call<'a>(&'a self, user: &'a U, arguments: Value) -> Called<'a>;
+    /// Does it as `user`, with the request the call came in.
+    fn call<'a>(&'a self, user: &'a U, arguments: Value, request: &'a McpRequest) -> Called<'a>;
+}
+
+/// The HTTP request an MCP call came in. A tool takes from it what a handler would take as an extractor, such as
+/// the password broker to send a link.
+#[derive(Debug)]
+pub struct McpRequest {
+    parts: Parts,
+}
+
+impl McpRequest {
+    pub(crate) const fn new(parts: Parts) -> Self {
+        Self { parts }
+    }
+
+    /// `T`, as a handler with a `T` parameter would get it.
+    ///
+    /// # Errors
+    ///
+    /// `T`'s rejection, such as when a service it needs isn't registered.
+    pub async fn extract<T>(&self) -> laravel::Result<T>
+    where
+        T: FromRequestParts<(), Rejection: Into<laravel::Error>>,
+    {
+        T::from_request_parts(&mut self.parts.clone(), &())
+            .await
+            .map_err(Into::into)
+    }
 }
 
 /// The tools of an application, in the order clients list them.

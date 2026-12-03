@@ -6,7 +6,9 @@ use laravel::hash::PasswordHash;
 use laravel::model::{self, create, model};
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
-use laravel_rust_mcp::{Area, Called, Expiry, McpServiceProvider, McpUser, NewToken, Tool, arguments, issue};
+use laravel_rust_mcp::{
+    Area, Called, Expiry, McpRequest, McpServiceProvider, McpUser, NewToken, Tool, arguments, issue,
+};
 use serde_json::Value;
 
 pub const NOTES: Area = Area::new("notes", "Notes");
@@ -112,7 +114,7 @@ impl Tool<User> for ListNotes {
         json!({ "type": "object", "properties": {} })
     }
 
-    fn call<'a>(&'a self, user: &'a User, _: Value) -> Called<'a> {
+    fn call<'a>(&'a self, user: &'a User, _: Value, _: &'a McpRequest) -> Called<'a> {
         Box::pin(async move {
             let notes = Note::query().filter(Note::user_id.eq(user.id)).get().await?;
 
@@ -150,7 +152,7 @@ impl Tool<User> for AddNote {
         })
     }
 
-    fn call<'a>(&'a self, user: &'a User, input: Value) -> Called<'a> {
+    fn call<'a>(&'a self, user: &'a User, input: Value, _: &'a McpRequest) -> Called<'a> {
         Box::pin(async move {
             let new: NewNote = arguments(input).await?;
             let _ = new.new_password;
@@ -194,7 +196,7 @@ impl Tool<User> for CountUsers {
         json!({ "type": "object", "properties": {} })
     }
 
-    fn call<'a>(&'a self, _: &'a User, _: Value) -> Called<'a> {
+    fn call<'a>(&'a self, _: &'a User, _: Value, _: &'a McpRequest) -> Called<'a> {
         Box::pin(async move { Ok(json!({ "users": User::query().count().await? })) })
     }
 }
