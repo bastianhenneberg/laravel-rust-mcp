@@ -8,6 +8,7 @@ use laravel::time::Timestamp;
 use laravel::validation::invalid;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
 
 use crate::area::{Area, Areas, McpUser};
 
@@ -91,14 +92,8 @@ impl McpToken {
     /// Whether `secret` is this token's.
     #[must_use]
     pub fn has_secret(&self, secret: &str) -> bool {
-        // Every byte is compared, so how long the answer takes doesn't tell how much of a guess was right...
-        let (stored, given) = (self.secret_hash.as_bytes(), sha256(secret));
-        stored.len() == given.len()
-            && stored
-                .iter()
-                .zip(given.as_bytes())
-                .fold(0, |difference, (a, b)| difference | (a ^ b))
-                == 0
+        // How long the answer takes doesn't tell how much of a guess was right...
+        self.secret_hash.as_bytes().ct_eq(sha256(secret).as_bytes()).into()
     }
 }
 
