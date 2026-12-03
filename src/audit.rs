@@ -111,17 +111,23 @@ fn shortened(name: &str, value: &Value) -> Value {
         Value::Object(fields) => Value::Object(
             fields
                 .iter()
-                .map(|(name, value)| (name.clone(), shortened(name, value)))
+                .map(|(name, value)| (without_nul(name), shortened(name, value)))
                 .collect(),
         ),
         Value::Array(items) => Value::Array(items.iter().map(|item| shortened("", item)).collect()),
         Value::String(text) if text.chars().count() > LONGEST_TEXT => {
             let kept: String = text.chars().take(LONGEST_TEXT).collect();
             let more = text.chars().count() - LONGEST_TEXT;
-            Value::String(format!("{kept}… [{more} more characters]"))
+            Value::String(without_nul(&format!("{kept}… [{more} more characters]")))
         }
+        Value::String(text) => Value::String(without_nul(text)),
         other => other.clone(),
     }
+}
+
+/// Postgres keeps no NUL in JSON and would refuse the whole entry, so the log shows it as the replacement character.
+fn without_nul(text: &str) -> String {
+    text.replace('\0', "\u{fffd}")
 }
 
 #[cfg(test)]
@@ -145,6 +151,17 @@ mod tests {
         assert_eq!(
             logged.as_object().map(|entry| entry.contains_key("[too large]")),
             Some(true)
+        );
+    }
+
+    #[test]
+    fn a_nul_is_kept_as_the_replacement_character() {
+        let schema = json!({ "properties": { "name": {}, "fields": {} } });
+
+        let logged = loggable(&schema, &json!({ "name": "a\u{0}b", "fields": { "x\u{0}": "y\u{0}" } }));
+        assert_eq!(
+            logged,
+            json!({ "name": "a\u{fffd}b", "fields": { "x\u{fffd}": "y\u{fffd}" } })
         );
     }
 }
