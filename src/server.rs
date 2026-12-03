@@ -230,11 +230,6 @@ impl<U: McpUser + 'static> Session<U> {
 
 /// The token the request carries and its user, while both may still use MCP.
 async fn authenticate<U: McpUser>(request: &Request) -> laravel::Result<Option<(McpToken, U)>> {
-    // Guessing tokens is slowed down per address; a client with a working token isn't...
-    let guesses = format!("mcp-auth:{}", request.ip());
-    let limit = Limit::per_minute(30);
-    rate_limit::check(&guesses, limit).await??;
-
     let token = match request.bearer_token() {
         Some(plain) => McpToken::presented(plain).await?,
         None => None,
@@ -249,7 +244,9 @@ async fn authenticate<U: McpUser>(request: &Request) -> laravel::Result<Option<(
         return Ok(Some((token, user)));
     }
 
-    rate_limit::hit(&guesses, limit).await?;
+    // Only failures count, per address: a secret of 40 random characters can't be guessed anyway, so the limit
+    // keeps the load of guessing down without costing a working client a query...
+    rate_limit::attempt(&format!("mcp-auth:{}", request.ip()), Limit::per_minute(30)).await??;
 
     Ok(None)
 }
