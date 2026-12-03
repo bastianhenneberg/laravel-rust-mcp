@@ -9,7 +9,7 @@ use laravel::validation::invalid;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::area::{Areas, McpUser};
+use crate::area::{Area, Areas, McpUser};
 
 /// The error under `areas` when a new token would reach none. Translate it by this text.
 pub const AREAS_REQUIRED: &str = "Choose at least one area.";
@@ -47,6 +47,41 @@ pub struct McpToken {
 }
 
 impl McpToken {
+    /// The token a client sent as `cm_<id>_<secret>`, while it works: the secret is right and it hasn't expired.
+    pub(crate) async fn presented(plain: &str) -> laravel::Result<Option<Self>> {
+        let Some((id, secret)) = plain
+            .strip_prefix("cm_")
+            .and_then(|rest| rest.split_once('_'))
+            .and_then(|(id, secret)| Some((id.parse::<i64>().ok()?, secret)))
+        else {
+            return Ok(None);
+        };
+
+        Ok(McpToken::query()
+            .find(id)
+            .await?
+            .filter(|token| token.has_secret(secret) && !token.expires_at.is_some_and(|at| at.is_past())))
+    }
+
+    /// Whether the token reaches `area`.
+    #[must_use]
+    pub fn reaches(&self, area: &Area) -> bool {
+        self.areas.0.iter().any(|name| name == area.name)
+    }
+
+    /// Notes that a client used the token, at most once a minute so that reading doesn't write on every request.
+    pub(crate) async fn mark_used(&self) -> laravel::Result<()> {
+        let now = laravel::now();
+        McpToken::query()
+            .filter(McpToken::id.eq(self.id))
+            .filter(McpToken::last_used_at.is_null() | McpToken::last_used_at.lt(now.minus(1.minutes()).timestamp()))
+            .update()
+            .last_used_at(now.timestamp())
+            .await?;
+
+        Ok(())
+    }
+
     /// Whether `secret` is this token's.
     #[must_use]
     pub fn has_secret(&self, secret: &str) -> bool {

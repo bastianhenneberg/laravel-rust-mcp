@@ -1,9 +1,13 @@
+use std::sync::Arc;
+
 use laravel::auth::{Authenticatable, RememberToken};
 use laravel::foundation::ApplicationBuilder;
 use laravel::hash::PasswordHash;
 use laravel::model::{self, create, model};
 use laravel::testing::prelude::*;
-use laravel_rust_mcp::{Area, McpServiceProvider, McpUser};
+use laravel::time::Timestamp;
+use laravel_rust_mcp::{Area, Called, Expiry, McpServiceProvider, McpUser, NewToken, Tool, arguments, issue};
+use serde_json::Value;
 
 pub const NOTES: Area = Area::new("notes", "Notes");
 pub const ADMIN: Area = Area::new("admin", "Administration").opt_in();
@@ -20,15 +24,29 @@ pub struct User {
     pub remember_token: Option<RememberToken>,
     #[default]
     pub is_admin: bool,
+    #[default]
+    pub is_active: bool,
 }
 
 impl McpUser for User {
+    async fn mcp_user(id: i64) -> laravel::Result<Option<Self>> {
+        User::query().find(id).await
+    }
+
     fn mcp_user_id(&self) -> i64 {
         self.id
     }
 
+    fn may_use_mcp(&self) -> impl Future<Output = laravel::Result<bool>> + Send {
+        std::future::ready(Ok(self.is_active))
+    }
+
     fn reaches(&self, area: &Area) -> impl Future<Output = laravel::Result<bool>> + Send {
         std::future::ready(Ok(*area != ADMIN || self.is_admin))
+    }
+
+    fn translate(&self, key: &str, english: &str) -> String {
+        format!("[{key}] {english}")
     }
 }
 
@@ -40,6 +58,139 @@ impl User {
         })
         .await
     }
+
+    /// A token for `areas`, as the client sends it.
+    pub async fn token(&self, areas: &[&str], read_only: bool) -> laravel::Result<String> {
+        let new = NewToken {
+            name: "Laptop".to_owned(),
+            expiry: Expiry::Quarter,
+            read_only,
+            areas: areas.iter().map(|&area| area.to_owned()).collect(),
+        };
+
+        Ok(issue(self, new).await?.plain)
+    }
+}
+
+#[model]
+pub struct Note {
+    pub id: i64,
+    pub user_id: i64,
+    pub body: String,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+}
+
+#[laravel::input]
+pub struct NewNote {
+    #[validate(required, max_length(20))]
+    body: String,
+    #[serde(default)]
+    new_password: Option<String>,
+}
+
+pub struct ListNotes;
+
+impl Tool<User> for ListNotes {
+    fn name(&self) -> &'static str {
+        "notes_list"
+    }
+
+    fn area(&self) -> Area {
+        NOTES
+    }
+
+    fn writes(&self) -> bool {
+        false
+    }
+
+    fn description(&self, user: &User) -> String {
+        user.translate("notes.list", "Your notes.")
+    }
+
+    fn input_schema(&self) -> Value {
+        json!({ "type": "object", "properties": {} })
+    }
+
+    fn call<'a>(&'a self, user: &'a User, _: Value) -> Called<'a> {
+        Box::pin(async move {
+            let notes = Note::query().filter(Note::user_id.eq(user.id)).get().await?;
+
+            Ok(json!({ "notes": notes.into_iter().map(|note| note.body).collect::<Vec<_>>() }))
+        })
+    }
+}
+
+/// Adds a note, or fails as its body asks: `hidden` as a record that isn't there, `boom` as a bug.
+pub struct AddNote;
+
+impl Tool<User> for AddNote {
+    fn name(&self) -> &'static str {
+        "notes_add"
+    }
+
+    fn area(&self) -> Area {
+        NOTES
+    }
+
+    fn writes(&self) -> bool {
+        true
+    }
+
+    fn description(&self, _: &User) -> String {
+        "Adds a note.".to_owned()
+    }
+
+    fn input_schema(&self) -> Value {
+        json!({ "type": "object", "properties": { "body": { "type": "string" } }, "required": ["body"] })
+    }
+
+    fn call<'a>(&'a self, user: &'a User, input: Value) -> Called<'a> {
+        Box::pin(async move {
+            let new: NewNote = arguments(input).await?;
+            let _ = new.new_password;
+            let note = create!(Note {
+                user_id: user.id,
+                body: new.body
+            })
+            .await?;
+            match note.body.as_str() {
+                "hidden" => return Err(laravel::abort(404)),
+                "boom" => return Err(std::io::Error::other("boom").into()),
+                _ => {}
+            }
+
+            Ok(json!({ "id": note.id }))
+        })
+    }
+}
+
+pub struct CountUsers;
+
+impl Tool<User> for CountUsers {
+    fn name(&self) -> &'static str {
+        "admin_users_count"
+    }
+
+    fn area(&self) -> Area {
+        ADMIN
+    }
+
+    fn writes(&self) -> bool {
+        false
+    }
+
+    fn description(&self, _: &User) -> String {
+        "Counts the users.".to_owned()
+    }
+
+    fn input_schema(&self) -> Value {
+        json!({ "type": "object", "properties": {} })
+    }
+
+    fn call<'a>(&'a self, _: &'a User, _: Value) -> Called<'a> {
+        Box::pin(async move { Ok(json!({ "users": User::query().count().await? })) })
+    }
 }
 
 pub fn configure() -> ApplicationBuilder {
@@ -50,10 +201,16 @@ pub fn configure() -> ApplicationBuilder {
             auth.session::<model::Users<User>>();
         })
         .with_providers(|providers| {
-            providers.add(McpServiceProvider::new([NOTES, ADMIN]));
+            let tools: [Arc<dyn Tool<User>>; 3] = [Arc::new(ListNotes), Arc::new(AddNote), Arc::new(CountUsers)];
+            providers.add(McpServiceProvider::new([NOTES, ADMIN], tools));
+        })
+        .with_routing(|routing, _| {
+            routing.api(laravel_rust_mcp::routes::<User>).api_prefix("");
         })
         .with_envs([
             ("DB_CONNECTION", "postgres"),
+            // Rate limits count in each test's own database...
+            ("CACHE_STORE", "database"),
             ("MAIL_MAILER", "log"),
             ("SESSION_DRIVER", "memory"),
         ])

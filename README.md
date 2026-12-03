@@ -7,22 +7,32 @@ that acts as its user.
 
 What sets it apart: a token never does more than its user. It reaches only the areas its owner chose for it, and
 in those only what the user may do there themselves, which your application decides with its own permissions.
-Tokens are stored as SHA-256 hashes, expire, and can be limited to reading.
+Tokens are stored as SHA-256 hashes, expire, and can be limited to reading. Every tool does what a page of your
+application does, through the same code, and every call that changes something is logged.
 
 ## Setting up
 
-Declare the areas a token may be limited to, and tell the package which of them a user may use:
+Declare the areas a token may be limited to, and tell the package about your users:
 
 ```rust
-use laravel_rust_mcp::{Area, McpServiceProvider, McpUser};
+use laravel_rust_mcp::{Area, McpUser};
 
 pub const NOTES: Area = Area::new("notes", "Notes");
 // A token reaches this one only when its owner ticks it...
 pub const ADMIN: Area = Area::new("admin", "Administration").opt_in();
 
 impl McpUser for User {
+    async fn mcp_user(id: i64) -> laravel::Result<Option<Self>> {
+        User::query().find(id).await
+    }
+
     fn mcp_user_id(&self) -> i64 {
         self.id
+    }
+
+    // Checked on every request: whatever keeps the user out of the browser keeps their tokens out too.
+    fn may_use_mcp(&self) -> impl Future<Output = laravel::Result<bool>> + Send {
+        std::future::ready(Ok(self.is_active))
     }
 
     fn reaches(&self, area: &Area) -> impl Future<Output = laravel::Result<bool>> + Send {
@@ -31,16 +41,49 @@ impl McpUser for User {
 }
 ```
 
-Add the provider, which brings the `mcp_tokens` table:
+`speaking`, `translate` and `translate_errors` are optional: they run a request in the user's language and
+translate the package's texts (keys such as `mcp.not_found`) and validation messages.
+
+Add the provider, which brings the `mcp_tokens` and `mcp_actions` tables, and mount the endpoint among the API
+routes, which keep no session and check no CSRF token:
 
 ```rust
 .with_providers(|providers| {
-    providers.add(McpServiceProvider::new([NOTES, ADMIN]));
+    providers.add(McpServiceProvider::new([NOTES, ADMIN], tools()));
+})
+.with_routing(|routing, _| {
+    routing.api(laravel_rust_mcp::routes::<User>).api_prefix("");
 })
 ```
 
 The labels may be the keys of your translations. The errors of `issue` are the texts `AREAS_REQUIRED` and
 `AREA_CLOSED`; translate them by these texts.
+
+## The endpoint
+
+`POST /mcp` speaks Streamable HTTP without sessions and always answers with JSON: protocol version 2026-07-28
+(`server/discover`, the version in each request's `_meta`, the `Mcp-Method` and `Mcp-Name` headers checked against
+the body), and 2025-11-25 and 2025-06-18 through `initialize`. It offers `tools/list` and `tools/call`.
+
+- A missing, wrong or expired token, or a user who may no longer use MCP, gets `401` with
+  `WWW-Authenticate: Bearer realm="mcp"`, the same for every reason. Failed attempts are limited to 30 a minute
+  per address.
+- A token makes up to 120 requests a minute and 3,000 an hour. Bodies are limited to 256 KB, and a browser's
+  request from another origin gets `403`.
+- A tool the token may not use answers exactly like one that doesn't exist.
+
+## Tools
+
+A tool implements `Tool<User>`: its name (`area_action`), its area, whether it writes, a description in the
+user's language, the JSON Schema of its arguments, and `call`. Check the same policy as the page's handler before
+reading the arguments, then read them with `arguments::<T>()`, which applies `T`'s rules as a form would (rules
+that need a request, such as `current_password`, don't run). Errors become the client's answer: `404` as "not
+found", `403` as a missing permission, `InvalidInput` as the messages by field, anything else as an internal error,
+which is reported and not shown.
+
+A tool that writes runs in a transaction together with its entry in `mcp_actions` (`McpAction`), and a call that
+fails is logged after the rollback. Passwords in the arguments are removed. Call `prune(before)` from a scheduled
+task to delete old entries.
 
 ## Tokens
 
@@ -51,7 +94,7 @@ first that whoever asks is the user, such as with their password. `tokens_of(&us
 ## Components
 
 `laravel-rust-mcp/components/McpTokens` has `McpTokensSection`, the user's own tokens with a dialog for a new one
-and the new token shown once, and `McpTokenList` for an administrator's page. They are drawn with your
-application's components, which you hand in with `McpUi` from `laravel-rust-mcp/ui`. The package brings its
-wording in German and English (`laravel-rust-mcp/i18n`); any text can be overridden under the same key in the
-translations your pages share.
+and the new token shown once, with a command that connects a client when the page flashes one, and `McpTokenList`
+for an administrator's page. They are drawn with your application's components, which you hand in with `McpUi`
+from `laravel-rust-mcp/ui`. The package brings its wording in German and English (`laravel-rust-mcp/i18n`); any
+text can be overridden under the same key in the translations your pages share.

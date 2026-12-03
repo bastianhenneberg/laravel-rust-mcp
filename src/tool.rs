@@ -1,0 +1,99 @@
+use std::fmt;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+
+use laravel::validation::{InvalidInput, Validate};
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+
+use crate::area::{Area, McpUser};
+
+/// What [`Tool::call`] returns: the tool's result as JSON, which the client gets as text and as structured content.
+pub type Called<'a> = Pin<Box<dyn Future<Output = laravel::Result<Value>> + Send + 'a>>;
+
+/// Something an MCP client may do as its user, such as listing users. Each tool belongs to an [`Area`]; a token sees
+/// it only while it reaches that area, its user may use it, and, for a tool that [writes](Tool::writes), the token
+/// may write.
+///
+/// A tool does what the matching page does, through the same code: it checks the same policy as the handler
+/// **before** it reads its [`arguments`], so that errors don't tell a stranger that a hidden record exists.
+///
+/// An error from [`call`](Tool::call) becomes the client's answer: a status of `404` reads as "not found", `403` as
+/// a missing permission, [`InvalidInput`] as the messages by field, and anything else as an internal error, which is
+/// reported and not shown.
+pub trait Tool<U: McpUser>: Send + Sync + 'static {
+    /// Its name, `area_action`, such as `users_list`.
+    fn name(&self) -> &'static str;
+
+    /// The area it belongs to.
+    fn area(&self) -> Area;
+
+    /// Whether it changes anything. Tokens that may only read don't see it, and every call is logged.
+    fn writes(&self) -> bool;
+
+    /// What it does, for the client and its model, in the user's language.
+    fn description(&self, user: &U) -> String;
+
+    /// The JSON Schema of its arguments: an object, with `required` naming the fields it needs.
+    fn input_schema(&self) -> Value;
+
+    /// Does it as `user`.
+    fn call<'a>(&'a self, user: &'a U, arguments: Value) -> Called<'a>;
+}
+
+/// The tools of an application, in the order clients list them.
+pub struct Tools<U: McpUser> {
+    tools: Vec<Arc<dyn Tool<U>>>,
+}
+
+impl<U: McpUser> Tools<U> {
+    /// The tools, in this order.
+    #[must_use]
+    pub fn new(tools: impl IntoIterator<Item = Arc<dyn Tool<U>>>) -> Self {
+        Self {
+            tools: tools.into_iter().collect(),
+        }
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &Arc<dyn Tool<U>>> {
+        self.tools.iter()
+    }
+}
+
+impl<U: McpUser> Clone for Tools<U> {
+    fn clone(&self) -> Self {
+        Self {
+            tools: self.tools.clone(),
+        }
+    }
+}
+
+impl<U: McpUser> fmt::Debug for Tools<U> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_list()
+            .entries(self.tools.iter().map(|tool| tool.name()))
+            .finish()
+    }
+}
+
+/// A tool's arguments as `T`, checked by `T`'s rules as a form would be.
+///
+/// Rules that need a request don't run here, such as `authorize`, `current_password` or one that reads the route:
+/// check those in the code both the handler and the tool call.
+///
+/// # Errors
+///
+/// [`InvalidInput`] when the arguments don't fit `T` or break its rules.
+pub async fn arguments<T: DeserializeOwned + Validate + Sync>(arguments: Value) -> laravel::Result<T> {
+    let arguments = if arguments.is_null() {
+        Value::Object(serde_json::Map::new())
+    } else {
+        arguments
+    };
+    let input: T =
+        serde_json::from_value(arguments).map_err(|error| InvalidInput::new().with("arguments", error.to_string()))?;
+    input.validate().await?;
+
+    Ok(input)
+}

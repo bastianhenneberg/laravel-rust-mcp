@@ -1,0 +1,357 @@
+mod common;
+
+use common::{Note, User};
+use laravel::model::{create, update};
+use laravel::testing::TestResponse;
+use laravel::testing::prelude::*;
+use laravel_rust_mcp::{McpAction, McpToken, Outcome};
+use serde_json::Value;
+
+const VERSION_META: &str = "io.modelcontextprotocol/protocolVersion";
+
+async fn rpc(app: &Application, token: &str, method: &str, params: Value) -> TestResponse {
+    app.post("/mcp")
+        .header("authorization", format!("Bearer {token}"))
+        .json(json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }))
+        .await
+}
+
+async fn call(app: &Application, token: &str, tool: &str, arguments: Value) -> Value {
+    let response = rpc(
+        app,
+        token,
+        "tools/call",
+        json!({ "name": tool, "arguments": arguments }),
+    )
+    .await;
+    response.assert_ok();
+    response.json()
+}
+
+async fn listed(app: &Application, token: &str) -> Vec<String> {
+    rpc(app, token, "tools/list", json!({}))
+        .await
+        .json()
+        .pointer("/result/tools")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|tool| tool["name"].as_str().map(str::to_owned))
+        .collect()
+}
+
+#[laravel::test(app = common::create)]
+async fn a_request_without_a_working_token_is_turned_away_alike(app: Application) -> laravel::Result<()> {
+    let mut ada = User::named("Ada").await?;
+    let plain = ada.token(&["notes"], false).await?;
+    let expired = ada.token(&["notes"], false).await?;
+    let expired_id: i64 = expired.split('_').nth(1).unwrap().parse()?;
+    let mut stale = McpToken::find_or_fail(expired_id).await?;
+    update!(stale {
+        expires_at: Some(laravel::now().minus(1.days()).timestamp())
+    })
+    .await?;
+
+    for token in [
+        "",
+        "cm_1_wrong",
+        &plain.replace("cm_", "cm_9"),
+        &format!("{plain}x"),
+        &expired,
+    ] {
+        rpc(&app, token, "ping", json!({}))
+            .await
+            .assert_unauthorized()
+            .assert_header("www-authenticate", r#"Bearer realm="mcp""#);
+    }
+    app.post("/mcp")
+        .json(json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" }))
+        .await
+        .assert_unauthorized();
+
+    rpc(&app, &plain, "ping", json!({}))
+        .await
+        .assert_ok()
+        .assert_json(json!({ "id": 1, "result": {} }));
+    update!(ada { is_active: false }).await?;
+    rpc(&app, &plain, "ping", json!({})).await.assert_unauthorized();
+
+    app.get("/mcp").await.assert_status(405);
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn guessing_tokens_is_slowed_down(app: Application) -> laravel::Result<()> {
+    for _ in 0..30 {
+        rpc(&app, "cm_1_guess", "ping", json!({})).await.assert_unauthorized();
+    }
+
+    rpc(&app, "cm_1_guess", "ping", json!({})).await.assert_status(429);
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn older_clients_begin_with_initialize_and_newer_ones_discover(app: Application) -> laravel::Result<()> {
+    let token = User::named("Ada").await?.token(&["notes"], false).await?;
+
+    for (asked, answered) in [
+        ("2025-06-18", "2025-06-18"),
+        ("2025-11-25", "2025-11-25"),
+        ("1999-01-01", "2025-11-25"),
+    ] {
+        let result = rpc(
+            &app,
+            &token,
+            "initialize",
+            json!({ "protocolVersion": asked, "capabilities": {} }),
+        )
+        .await
+        .assert_ok()
+        .json()["result"]
+            .clone();
+        assert_eq!(result["protocolVersion"], answered);
+        assert_eq!(result["serverInfo"]["name"], "laravel-rust-mcp");
+        assert!(result["capabilities"]["tools"].is_object());
+        assert!(result.get("resultType").is_none());
+    }
+
+    let meta = json!({ "_meta": { VERSION_META: "2026-07-28" } });
+    app.post("/mcp")
+        .header("authorization", format!("Bearer {token}"))
+        .header("mcp-method", "server/discover")
+        .json(json!({ "jsonrpc": "2.0", "id": 2, "method": "server/discover", "params": meta }))
+        .await
+        .assert_ok()
+        .assert_json(json!({
+            "id": 2,
+            "result": { "supportedVersions": ["2026-07-28", "2025-11-25", "2025-06-18"], "capabilities": { "tools": {} } },
+        }));
+
+    let response = rpc(
+        &app,
+        &token,
+        "tools/list",
+        json!({ "_meta": { VERSION_META: "2030-01-01" } }),
+    )
+    .await;
+    response
+        .assert_status(400)
+        .assert_json(json!({ "error": { "code": -32022 } }));
+
+    app.post("/mcp")
+        .header("authorization", format!("Bearer {token}"))
+        .header("mcp-method", "tools/list")
+        .json(json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": meta }))
+        .await
+        .assert_status(400)
+        .assert_json(json!({ "error": { "code": -32020 } }));
+    app.post("/mcp")
+        .header("authorization", format!("Bearer {token}"))
+        .header("mcp-name", "admin_users_count")
+        .json(json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": { "name": "notes_list", "_meta": { VERSION_META: "2026-07-28" } },
+        }))
+        .await
+        .assert_status(400)
+        .assert_json(json!({ "error": { "code": -32020 } }));
+
+    rpc(&app, &token, "resources/list", json!(meta))
+        .await
+        .assert_status(404);
+    rpc(&app, &token, "resources/list", json!({}))
+        .await
+        .assert_ok()
+        .assert_json(json!({ "error": { "code": -32601 } }));
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn what_isnt_a_single_request_gets_the_protocols_answer(app: Application) -> laravel::Result<()> {
+    let token = User::named("Ada").await?.token(&["notes"], false).await?;
+    let authorized =
+        |request: laravel::testing::TestRequest| request.header("authorization", format!("Bearer {token}"));
+
+    authorized(app.post("/mcp"))
+        .json(json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }))
+        .await
+        .assert_status(202);
+    authorized(app.post("/mcp"))
+        .json(json!([{ "jsonrpc": "2.0", "id": 1, "method": "ping" }]))
+        .await
+        .assert_status(400)
+        .assert_json(json!({ "error": { "code": -32600 } }));
+    authorized(app.post("/mcp"))
+        .header("content-type", "application/json")
+        .body("{not json")
+        .await
+        .assert_status(400);
+    authorized(app.post("/mcp"))
+        .header("content-type", "text/plain")
+        .body("{not json")
+        .await
+        .assert_status(400)
+        .assert_json(json!({ "error": { "code": -32700 } }));
+    authorized(app.post("/mcp"))
+        .header("origin", "https://elsewhere.example")
+        .json(json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" }))
+        .await
+        .assert_forbidden();
+    authorized(app.post("/mcp"))
+        .header("content-type", "application/json")
+        .body(format!(
+            r#"{{"jsonrpc":"2.0","id":1,"method":"ping","params":{{"pad":"{}"}}}}"#,
+            "x".repeat(300 * 1024)
+        ))
+        .await
+        .assert_status(413);
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn a_token_sees_only_the_tools_of_its_areas_that_its_user_may_use(app: Application) -> laravel::Result<()> {
+    let ada = User::named("Ada").await?;
+    let mut boss = create!(User {
+        name: "Boss",
+        password: "secret",
+        is_admin: true
+    })
+    .await?;
+
+    assert_eq!(
+        listed(&app, &ada.token(&["notes"], false).await?).await,
+        ["notes_list", "notes_add"]
+    );
+    assert_eq!(listed(&app, &ada.token(&["notes"], true).await?).await, ["notes_list"]);
+    let everything = boss.token(&["notes", "admin"], false).await?;
+    assert_eq!(
+        listed(&app, &everything).await,
+        ["notes_list", "notes_add", "admin_users_count"]
+    );
+    assert_eq!(
+        listed(&app, &boss.token(&["notes"], false).await?).await,
+        ["notes_list", "notes_add"]
+    );
+
+    let tools = rpc(&app, &everything, "tools/list", json!({})).await.json();
+    assert_eq!(
+        tools.pointer("/result/tools/0/description"),
+        Some(&json!("[notes.list] Your notes."))
+    );
+    assert_eq!(
+        tools.pointer("/result/tools/0/annotations/readOnlyHint"),
+        Some(&json!(true))
+    );
+    assert_eq!(
+        tools.pointer("/result/tools/1/annotations/readOnlyHint"),
+        Some(&json!(false))
+    );
+    assert_eq!(
+        tools.pointer("/result/tools/1/inputSchema/required"),
+        Some(&json!(["body"]))
+    );
+
+    // The boss loses the admin rights the token was made with...
+    update!(boss { is_admin: false }).await?;
+    assert_eq!(listed(&app, &everything).await, ["notes_list", "notes_add"]);
+    for (token, tool) in [
+        (&everything, "admin_users_count"),
+        (&ada.token(&["notes"], true).await?, "notes_add"),
+    ] {
+        rpc(&app, token, "tools/call", json!({ "name": tool }))
+            .await
+            .assert_ok()
+            .assert_json(json!({ "error": { "code": -32602, "message": format!("Unknown tool: {tool}") } }));
+    }
+    rpc(&app, &everything, "tools/call", json!({ "name": "nothing" }))
+        .await
+        .assert_json(json!({ "error": { "code": -32602, "message": "Unknown tool: nothing" } }));
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn a_tool_does_its_work_and_every_write_is_logged(app: Application) -> laravel::Result<()> {
+    let ada = User::named("Ada").await?;
+    let token = ada.token(&["notes"], false).await?;
+
+    let added = call(
+        &app,
+        &token,
+        "notes_add",
+        json!({ "body": "Milk", "new_password": "hunter2" }),
+    )
+    .await;
+    assert_eq!(added.pointer("/result/isError"), Some(&json!(false)));
+    let listed = call(&app, &token, "notes_list", json!({})).await;
+    assert_eq!(
+        listed.pointer("/result/structuredContent"),
+        Some(&json!({ "notes": ["Milk"] }))
+    );
+    assert_eq!(
+        listed.pointer("/result/content/0/text"),
+        Some(&json!(r#"{"notes":["Milk"]}"#))
+    );
+
+    let invalid = call(&app, &token, "notes_add", json!({ "body": "" })).await;
+    assert_eq!(invalid.pointer("/result/isError"), Some(&json!(true)));
+    assert_eq!(
+        invalid.pointer("/result/structuredContent/errors/body/0"),
+        Some(&json!("The body field is required."))
+    );
+    for (body, text) in [
+        ("hidden", "[mcp.not_found] Not found."),
+        ("boom", "[mcp.failed] Something went wrong."),
+    ] {
+        let refused = call(&app, &token, "notes_add", json!({ "body": body })).await;
+        assert_eq!(refused.pointer("/result/isError"), Some(&json!(true)));
+        assert_eq!(refused.pointer("/result/content/0/text"), Some(&json!(text)));
+    }
+
+    // What failed left nothing behind but its entry in the log...
+    let notes = Note::query().get().await?;
+    assert_eq!(
+        notes.iter().map(|note| note.body.as_str()).collect::<Vec<_>>(),
+        ["Milk"]
+    );
+    let log = McpAction::query().order_by(McpAction::id.asc()).get().await?;
+    assert_eq!(
+        log.iter().map(|action| action.outcome).collect::<Vec<_>>(),
+        [Outcome::Done, Outcome::Invalid, Outcome::Denied, Outcome::Failed]
+    );
+    assert!(
+        log.iter()
+            .all(|action| action.user_id == ada.id && action.tool == "notes_add")
+    );
+    assert_eq!(log[0].token_name, "Laptop");
+    assert_eq!(
+        log[0].arguments.0,
+        json!({ "body": "Milk", "new_password": "[removed]" })
+    );
+
+    // A revoked token's entries stay, still naming it...
+    McpToken::query().delete().await?;
+    assert_eq!(McpAction::find_or_fail(log[0].id).await?.token_id, None);
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn the_last_use_is_noted_at_most_once_a_minute(app: Application) -> laravel::Result<()> {
+    let token = User::named("Ada").await?.token(&["notes"], false).await?;
+    let id: i64 = token.split('_').nth(1).unwrap().parse()?;
+    assert_eq!(McpToken::find_or_fail(id).await?.last_used_at, None);
+
+    rpc(&app, &token, "ping", json!({})).await.assert_ok();
+    let first = McpToken::find_or_fail(id).await?.last_used_at.unwrap();
+    rpc(&app, &token, "ping", json!({})).await.assert_ok();
+    assert_eq!(McpToken::find_or_fail(id).await?.last_used_at, Some(first));
+
+    Ok(())
+}

@@ -35,10 +35,11 @@ export interface McpSection {
     action: string;
 }
 
-/** The new token, which the page flashes as `mcp_token` after making it. */
+/** The new token, which the page flashes as `mcp_token` after making it, with a command that connects a client. */
 interface Shown {
     name: string;
     plain: string;
+    command?: string;
 }
 
 const EXPIRY_NAMES: Record<Expiry, MessageKey> = {
@@ -65,7 +66,14 @@ export function McpTokensSection({ mcp }: { mcp: McpSection }) {
                     <p className="text-sm font-medium">{t('mcp.tokens.shown_title', { name: shown.name })}</p>
                     <FieldDescription>{t('mcp.tokens.shown_hint')}</FieldDescription>
                     <code className="rounded-md bg-muted p-4 font-mono text-sm break-all">{shown.plain}</code>
+                    {shown.command && (
+                        <>
+                            <FieldDescription>{t('mcp.tokens.command_hint')}</FieldDescription>
+                            <code className="rounded-md bg-muted p-4 font-mono text-sm break-all">{shown.command}</code>
+                        </>
+                    )}
                     <FormActions>
+                        {shown.command && <CopyButton text={shown.command} label={t('mcp.tokens.copy_command')} />}
                         <CopyButton text={shown.plain} label={t('mcp.tokens.copy')} />
                         <Button type="button" onClick={() => setSeen(mcp.tokens)}>
                             {t('mcp.tokens.done')}

@@ -95,12 +95,15 @@ describe.each(['de', 'en'])('MCP tokens (%s)', (locale) => {
         );
     });
 
-    it('shows a new token once, until its owner has it', async () => {
+    it('shows a new token once, with the command that connects a client, until its owner has it', async () => {
         const plain = 'cm_7_abcdefghijklmnopqrstuvwxyz0123456789ABCD';
-        const user = renderSection(mcp, { mcp_token: { name: token.name, plain } });
+        const command = `claude mcp add --transport http app https://app.test/mcp --header "Authorization: Bearer ${plain}"`;
+        const user = renderSection(mcp, { mcp_token: { name: token.name, plain, command } });
 
         expect(screen.getByText(t('shown_title', { name: token.name }))).toBeTruthy();
         expect(screen.getByText(plain)).toBeTruthy();
+        expect(screen.getByText(command)).toBeTruthy();
+        expect(screen.getByRole('button', { name: t('copy_command') })).toBeTruthy();
 
         await user.click(screen.getByRole('button', { name: t('done') }));
 

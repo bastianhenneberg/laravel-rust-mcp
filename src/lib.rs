@@ -1,7 +1,8 @@
 //! MCP for Laravel for Rust applications, where every client signs in with a personal token that acts as its user.
 //!
 //! A token never does more than its user: it reaches only the [areas](Area) its owner chose, and among those only
-//! what the user may do there themselves, which the application decides through [`McpUser`].
+//! what the user may do there themselves, which the application decides through [`McpUser`]. Each [`Tool`] does
+//! what a page of the application does, through the same code.
 #![warn(
     missing_docs,
     missing_debug_implementations,
@@ -11,33 +12,70 @@
 )]
 
 mod area;
+mod audit;
+mod server;
 mod token;
+mod tool;
+
+use std::marker::PhantomData;
+use std::sync::Arc;
 
 use laravel::container::Registrar;
 use laravel::foundation::ServiceProvider;
+use laravel::http::middleware::LimitBody;
+use laravel::prelude::*;
 
 pub use area::{Area, Areas, McpUser};
+pub use audit::{McpAction, Outcome, prune};
 pub use token::{AREA_CLOSED, AREAS_REQUIRED, Expiry, Issued, ListedToken, McpToken, NewToken, issue, tokens_of};
+pub use tool::{Called, Tool, Tools, arguments};
 
-/// Registers the package's tables and the application's [areas](Area); add it in the app's `with_providers`.
-#[derive(Debug)]
-pub struct McpServiceProvider {
+/// Registers the package's tables, the application's [areas](Area) and its [tools](Tool) for users of type `U`;
+/// add it in the app's `with_providers`.
+pub struct McpServiceProvider<U: McpUser + 'static> {
     areas: Areas,
+    tools: Tools<U>,
+    user: PhantomData<fn() -> U>,
 }
 
-impl McpServiceProvider {
-    /// The provider for an application whose tokens may be limited to these areas, in the order its pages show them.
+impl<U: McpUser + 'static> McpServiceProvider<U> {
+    /// The provider for an application whose tokens may be limited to these areas, in the order its pages show
+    /// them, and whose clients may use these tools, in the order they are listed.
     #[must_use]
-    pub fn new(areas: impl IntoIterator<Item = Area>) -> Self {
+    pub fn new(areas: impl IntoIterator<Item = Area>, tools: impl IntoIterator<Item = Arc<dyn Tool<U>>>) -> Self {
         Self {
             areas: Areas::new(areas),
+            tools: Tools::new(tools),
+            user: PhantomData,
         }
     }
 }
 
-impl ServiceProvider for McpServiceProvider {
+impl<U: McpUser + 'static> std::fmt::Debug for McpServiceProvider<U> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("McpServiceProvider")
+            .field("areas", &self.areas)
+            .field("tools", &self.tools)
+            .finish()
+    }
+}
+
+impl<U: McpUser + 'static> ServiceProvider for McpServiceProvider<U> {
     fn register(&self, app: &mut Registrar) {
         app.migrations().add(laravel::db::migrations!("database/migrations"));
         app.instance(self.areas.clone());
+        app.instance(self.tools.clone());
     }
+}
+
+/// The MCP endpoint, `POST /mcp`, for users of type `U`. Mount it among the application's API routes, which keep
+/// no session and check no CSRF token: a client signs in with its token on every request.
+///
+/// ```ignore
+/// routing.api(|route| laravel_rust_mcp::routes::<User>(route)).api_prefix("");
+/// ```
+pub fn routes<U: McpUser + 'static>(route: &mut Router) {
+    route
+        .post("/mcp", server::serve::<U>)
+        .middleware(LimitBody::bytes(256 * 1024));
 }

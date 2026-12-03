@@ -1,0 +1,353 @@
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use laravel::db;
+use laravel::prelude::*;
+use laravel::rate_limit::{self, Limit};
+use laravel::validation::InvalidInput;
+use rmcp::model::{
+    CallToolResult, ContentBlock, DiscoverResult, ErrorCode, ErrorData, Implementation, InitializeResult,
+    ListToolsResult, ProtocolVersion, ServerCapabilities, Tool as ListedTool, ToolAnnotations, ToolsCapability,
+};
+use serde_json::{Map, Value};
+
+use crate::area::{Areas, McpUser};
+use crate::audit::{self, Outcome};
+use crate::token::McpToken;
+use crate::tool::{Tool, Tools};
+
+/// The versions that carry their version in every request, in order of preference.
+const STATELESS: [ProtocolVersion; 1] = [ProtocolVersion::V_2026_07_28];
+/// The versions that begin with `initialize`, newest first.
+const INITIALIZED: [ProtocolVersion; 2] = [ProtocolVersion::V_2025_11_25, ProtocolVersion::V_2025_06_18];
+const VERSION_META: &str = "io.modelcontextprotocol/protocolVersion";
+
+/// Answers every MCP request at the route [`routes`](crate::routes) gives it.
+pub(crate) async fn serve<U: McpUser + 'static>(request: Request) -> laravel::Result<Response> {
+    if !same_origin(&request) {
+        return Ok(StatusCode::FORBIDDEN.into_response());
+    }
+
+    let Some((token, user)) = authenticate::<U>(&request).await? else {
+        return Ok(unauthenticated());
+    };
+    let id = user.mcp_user_id();
+    rate_limit::attempt(&format!("mcp:{id}:minute"), Limit::per_minute(120)).await??;
+    rate_limit::attempt(&format!("mcp:{id}:hour"), Limit::per_hour(3_000)).await??;
+    token.mark_used().await?;
+
+    let session = Session {
+        token,
+        user,
+        tools: Tools::clone(&*laravel::resolve::<Tools<U>>().await?),
+        areas: Areas::clone(&*laravel::resolve::<Areas>().await?),
+    };
+
+    Ok(session.user.speaking(session.respond(&request)).await)
+}
+
+struct Session<U: McpUser + 'static> {
+    token: McpToken,
+    user: U,
+    tools: Tools<U>,
+    areas: Areas,
+}
+
+impl<U: McpUser + 'static> Session<U> {
+    async fn respond(&self, request: &Request) -> Response {
+        let Ok(message) = serde_json::from_slice::<Value>(request.content().map_or(&[][..], |body| body.as_ref()))
+        else {
+            return error(
+                None,
+                &Value::Null,
+                &ErrorData::new(ErrorCode::PARSE_ERROR, "Parse error", None),
+            );
+        };
+        let Some(message) = message.as_object() else {
+            // Batches are gone from the protocol since 2025-06-18...
+            return error(None, &Value::Null, &invalid_request());
+        };
+        let Some(id) = message.get("id").cloned() else {
+            return StatusCode::ACCEPTED.into_response();
+        };
+        let Some(method) = message.get("method").and_then(Value::as_str) else {
+            return error(None, &id, &invalid_request());
+        };
+        let params = message.get("params").cloned().unwrap_or(Value::Null);
+
+        let version = match params.pointer(&format!("/_meta/{}", VERSION_META.replace('/', "~1"))) {
+            Some(asked) => {
+                let Some(version) = STATELESS
+                    .into_iter()
+                    .find(|version| Some(version.as_str()) == asked.as_str())
+                else {
+                    return error(Some(&STATELESS[0]), &id, &unsupported_version());
+                };
+                if !headers_match(request, method, &params) {
+                    let mismatch = ErrorData::new(ErrorCode::HEADER_MISMATCH, "Header mismatch", None);
+                    return error(Some(&version), &id, &mismatch);
+                }
+                Some(version)
+            }
+            None => None,
+        };
+
+        let answer = match method {
+            "initialize" => Ok(initialize(&params)),
+            "server/discover" => Ok(to_value(
+                &DiscoverResult::new(STATELESS.into_iter().chain(INITIALIZED).collect(), capabilities())
+                    .with_server_info(implementation()),
+            )),
+            "ping" => Ok(Value::Object(Map::new())),
+            "tools/list" => self
+                .list()
+                .await
+                .map(|tools| to_value(&ListToolsResult::with_all_items(tools))),
+            "tools/call" => self.call(&params).await,
+            _ => Err(ErrorData::new(ErrorCode::METHOD_NOT_FOUND, "Method not found", None)),
+        };
+
+        match answer {
+            Ok(result) => success(version.is_some(), &id, result),
+            Err(data) => error(version.as_ref(), &id, &data),
+        }
+    }
+
+    /// The tools this token may use: within its areas, which its user still reaches, and only reading when it may
+    /// only read.
+    async fn usable(&self) -> Result<Vec<Arc<dyn Tool<U>>>, ErrorData> {
+        let mut reached = HashSet::new();
+        for area in self.areas.iter() {
+            if self.token.reaches(area) && self.user.reaches(area).await.map_err(internal)? {
+                reached.insert(area.name);
+            }
+        }
+
+        Ok(self
+            .tools
+            .iter()
+            .filter(|tool| reached.contains(tool.area().name) && !(tool.writes() && self.token.read_only))
+            .cloned()
+            .collect())
+    }
+
+    async fn list(&self) -> Result<Vec<ListedTool>, ErrorData> {
+        Ok(self
+            .usable()
+            .await?
+            .iter()
+            .map(|tool| {
+                let schema = match tool.input_schema() {
+                    Value::Object(schema) => schema,
+                    _ => Map::new(),
+                };
+                ListedTool::new(tool.name(), tool.description(&self.user), schema).with_annotations(
+                    ToolAnnotations::new()
+                        .read_only(!tool.writes())
+                        .destructive(tool.writes())
+                        .open_world(false),
+                )
+            })
+            .collect())
+    }
+
+    async fn call(&self, params: &Value) -> Result<Value, ErrorData> {
+        let name = params.get("name").and_then(Value::as_str).unwrap_or_default();
+        let arguments = params.get("arguments").cloned().unwrap_or(Value::Null);
+        // A tool this token may not use answers like one that doesn't exist...
+        let Some(tool) = self.usable().await?.into_iter().find(|tool| tool.name() == name) else {
+            return Err(ErrorData::invalid_params(format!("Unknown tool: {name}"), None));
+        };
+
+        if !tool.writes() {
+            return Ok(self.answer(tool.call(&self.user, arguments).await).0);
+        }
+
+        // The action and its entry in the log are written together, or neither is...
+        let done = db::transaction(async |_| {
+            let value = tool.call(&self.user, arguments.clone()).await?;
+            audit::record(&self.token, name, &arguments, Outcome::Done).await?;
+            Ok(value)
+        })
+        .await;
+        let failed = done.is_err();
+        let (result, outcome) = self.answer(done);
+        if failed {
+            audit::record(&self.token, name, &arguments, outcome)
+                .await
+                .map_err(internal)?;
+        }
+
+        Ok(result)
+    }
+
+    /// The client's answer to a tool's result, and how the call ended.
+    fn answer(&self, done: laravel::Result<Value>) -> (Value, Outcome) {
+        let error = match done {
+            Ok(value) => return (to_value(&called(value)), Outcome::Done),
+            Err(error) => error,
+        };
+
+        if let Some(errors) = error.downcast_ref::<InvalidInput>() {
+            let errors = self.user.translate_errors(errors.clone());
+            let text = errors
+                .errors()
+                .iter()
+                .flat_map(|(field, messages)| messages.iter().map(move |message| format!("{field}: {message}")))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let mut result = CallToolResult::error(vec![ContentBlock::text(text)]);
+            result.structured_content = Some(serde_json::json!({ "errors": errors.errors() }));
+            return (to_value(&result), Outcome::Invalid);
+        }
+
+        let (key, english, outcome) = match error.status().as_u16() {
+            404 => ("mcp.not_found", "Not found.", Outcome::Denied),
+            403 => ("mcp.forbidden", "You may not do that.", Outcome::Denied),
+            429 => (
+                "mcp.too_many_attempts",
+                "Too many attempts. Try again in a moment.",
+                Outcome::Denied,
+            ),
+            _ => {
+                laravel::report(error);
+                ("mcp.failed", "Something went wrong.", Outcome::Failed)
+            }
+        };
+        let text = self.user.translate(key, english);
+
+        (
+            to_value(&CallToolResult::error(vec![ContentBlock::text(text)])),
+            outcome,
+        )
+    }
+}
+
+/// The token the request carries and its user, while both may still use MCP.
+async fn authenticate<U: McpUser>(request: &Request) -> laravel::Result<Option<(McpToken, U)>> {
+    // Guessing tokens is slowed down per address; a client with a working token isn't...
+    let guesses = format!("mcp-auth:{}", request.ip());
+    let limit = Limit::per_minute(30);
+    rate_limit::check(&guesses, limit).await??;
+
+    let token = match request.bearer_token() {
+        Some(plain) => McpToken::presented(plain).await?,
+        None => None,
+    };
+    let user = match &token {
+        Some(token) => U::mcp_user(token.user_id).await?,
+        None => None,
+    };
+    if let (Some(token), Some(user)) = (token, user)
+        && user.may_use_mcp().await?
+    {
+        return Ok(Some((token, user)));
+    }
+
+    rate_limit::hit(&guesses, limit).await?;
+
+    Ok(None)
+}
+
+fn unauthenticated() -> Response {
+    StatusCode::UNAUTHORIZED
+        .into_response()
+        .with_header("www-authenticate", r#"Bearer realm="mcp""#)
+}
+
+/// Whether a browser's request comes from the application's own pages; clients other than browsers send no origin.
+fn same_origin(request: &Request) -> bool {
+    request
+        .header("origin")
+        .is_none_or(|origin| origin == laravel::url::to("/").trim_end_matches('/'))
+}
+
+/// Whether the `Mcp-Method` and `Mcp-Name` headers, when sent, say what the body says.
+fn headers_match(request: &Request, method: &str, params: &Value) -> bool {
+    let named = params.get("name").and_then(Value::as_str);
+    request.header("mcp-method").is_none_or(|header| header == method)
+        && (method != "tools/call" || request.header("mcp-name").is_none_or(|header| Some(header) == named))
+}
+
+fn initialize(params: &Value) -> Value {
+    let asked = params.get("protocolVersion").and_then(Value::as_str);
+    let version = INITIALIZED
+        .into_iter()
+        .find(|version| Some(version.as_str()) == asked)
+        .unwrap_or(ProtocolVersion::LATEST_WITH_INITIALIZE);
+
+    to_value(
+        &InitializeResult::new(capabilities())
+            .with_protocol_version(version)
+            .with_server_info(implementation()),
+    )
+}
+
+fn capabilities() -> ServerCapabilities {
+    let mut capabilities = ServerCapabilities::default();
+    capabilities.tools = Some(ToolsCapability::default());
+    capabilities
+}
+
+fn implementation() -> Implementation {
+    Implementation::new(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"))
+}
+
+fn called(value: Value) -> CallToolResult {
+    let text = value.to_string();
+    let mut result = CallToolResult::success(vec![ContentBlock::text(text)]);
+    if value.is_object() {
+        result.structured_content = Some(value);
+    }
+    result
+}
+
+fn success(stateless: bool, id: &Value, mut result: Value) -> Response {
+    // Only the newest version knows this field...
+    if !stateless && let Some(result) = result.as_object_mut() {
+        result.remove("resultType");
+    }
+
+    Json(serde_json::json!({ "jsonrpc": "2.0", "id": id, "result": result })).into_response()
+}
+
+fn error(stateless: Option<&ProtocolVersion>, id: &Value, data: &ErrorData) -> Response {
+    let status = match data.code {
+        ErrorCode::PARSE_ERROR | ErrorCode::INVALID_REQUEST => StatusCode::BAD_REQUEST,
+        ErrorCode::UNSUPPORTED_PROTOCOL_VERSION | ErrorCode::HEADER_MISMATCH if stateless.is_some() => {
+            StatusCode::BAD_REQUEST
+        }
+        ErrorCode::METHOD_NOT_FOUND if stateless.is_some() => StatusCode::NOT_FOUND,
+        _ => StatusCode::OK,
+    };
+
+    Json(serde_json::json!({ "jsonrpc": "2.0", "id": id, "error": data }))
+        .into_response()
+        .with_status(status)
+}
+
+fn invalid_request() -> ErrorData {
+    ErrorData::new(ErrorCode::INVALID_REQUEST, "Invalid request", None)
+}
+
+fn unsupported_version() -> ErrorData {
+    let supported: Vec<&str> = STATELESS
+        .iter()
+        .chain(&INITIALIZED)
+        .map(ProtocolVersion::as_str)
+        .collect();
+    ErrorData::new(
+        ErrorCode::UNSUPPORTED_PROTOCOL_VERSION,
+        "Unsupported protocol version",
+        Some(serde_json::json!({ "supported": supported })),
+    )
+}
+
+fn internal(error: laravel::Error) -> ErrorData {
+    laravel::report(error);
+    ErrorData::internal_error("Internal error", None)
+}
+
+fn to_value(value: &impl serde::Serialize) -> Value {
+    serde_json::to_value(value).unwrap_or(Value::Null)
+}

@@ -1,6 +1,7 @@
 use std::future::Future;
 
 use laravel::auth::Authenticatable;
+use laravel::validation::InvalidInput;
 use serde::Serialize;
 
 /// A part of the application that a token may be limited to, such as `users`, declared in code like a permission.
@@ -50,6 +51,10 @@ impl Areas {
         }
     }
 
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &Area> {
+        self.areas.iter()
+    }
+
     /// The area stored under `name`, if the application still declares it.
     #[must_use]
     pub fn find(&self, name: &str) -> Option<Area> {
@@ -76,10 +81,36 @@ impl Areas {
 
 /// The application's user, as far as MCP needs to know them.
 pub trait McpUser: Authenticatable + Send + Sync {
+    /// The user stored under `id`, `users.id`, such as `User::query().find(id)`.
+    fn mcp_user(id: i64) -> impl Future<Output = laravel::Result<Option<Self>>> + Send;
+
     /// The key their tokens are stored under, `users.id`.
     fn mcp_user_id(&self) -> i64;
+
+    /// Whether the user may use MCP at all right now, such as while their account is active and they hold the
+    /// application's permission for it. Checked on every request, so a token stops working the moment this no
+    /// longer holds.
+    fn may_use_mcp(&self) -> impl Future<Output = laravel::Result<bool>> + Send;
 
     /// Whether the user may use `area` themselves, such as through a permission. A token reaches an area only while
     /// this holds, so a token never does more than its user.
     fn reaches(&self, area: &Area) -> impl Future<Output = laravel::Result<bool>> + Send;
+
+    /// Runs `work`, everything a request does after it signed in, in the user's language. Without translations, as
+    /// it is.
+    fn speaking<T>(&self, work: impl Future<Output = T> + Send) -> impl Future<Output = T> + Send {
+        work
+    }
+
+    /// A text of the package in the user's language, such as `mcp.not_found`, whose English is `english`. Without
+    /// translations, the English.
+    fn translate(&self, key: &str, english: &str) -> String {
+        let _ = key;
+        english.to_owned()
+    }
+
+    /// Validation messages in the user's language. Without translations, as they are.
+    fn translate_errors(&self, errors: InvalidInput) -> InvalidInput {
+        errors
+    }
 }
