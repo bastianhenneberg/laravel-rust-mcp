@@ -38,18 +38,16 @@ pub(crate) async fn serve<U: McpUser + 'static>(parts: Parts, request: Request) 
     token.mark_used().await?;
 
     let session = Session {
-        token,
         user,
         tools: Tools::clone(&*laravel::resolve::<Tools<U>>().await?),
         areas: Areas::clone(&*laravel::resolve::<Areas>().await?),
-        request: McpRequest::new(parts),
+        request: McpRequest::new(parts, token),
     };
 
     Ok(session.user.speaking(session.respond(&request)).await)
 }
 
 struct Session<U: McpUser + 'static> {
-    token: McpToken,
     user: U,
     tools: Tools<U>,
     areas: Areas,
@@ -125,7 +123,7 @@ impl<U: McpUser + 'static> Session<U> {
     async fn usable(&self) -> Result<Vec<Arc<dyn Tool<U>>>, ErrorData> {
         let mut reached = HashSet::new();
         for area in self.areas.iter() {
-            if self.token.reaches(area) && self.user.reaches(area).await.map_err(internal)? {
+            if self.request.token().reaches(area) && self.user.reaches(area).await.map_err(internal)? {
                 reached.insert(area.name);
             }
         }
@@ -133,7 +131,7 @@ impl<U: McpUser + 'static> Session<U> {
         Ok(self
             .tools
             .iter()
-            .filter(|tool| reached.contains(tool.area().name) && !(tool.writes() && self.token.read_only))
+            .filter(|tool| reached.contains(tool.area().name) && !(tool.writes() && self.request.token().read_only))
             .cloned()
             .collect())
     }
@@ -174,14 +172,14 @@ impl<U: McpUser + 'static> Session<U> {
         // The action and its entry in the log are written together, or neither is...
         let done = db::transaction(async |_| {
             let value = tool.call(&self.user, arguments.clone(), &self.request).await?;
-            audit::record(&self.token, name, &logged, Outcome::Done).await?;
+            audit::record(self.request.token(), name, &logged, Outcome::Done).await?;
             Ok(value)
         })
         .await;
         let failed = done.is_err();
         let (result, outcome) = self.answer(done);
         if failed {
-            audit::record(&self.token, name, &logged, outcome)
+            audit::record(self.request.token(), name, &logged, outcome)
                 .await
                 .map_err(internal)?;
         }

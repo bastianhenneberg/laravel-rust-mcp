@@ -10,6 +10,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::area::{Area, McpUser};
+use crate::token::McpToken;
 
 /// What [`Tool::call`] returns: the tool's result as JSON, which the client gets as text and as structured content.
 pub type Called<'a> = Pin<Box<dyn Future<Output = laravel::Result<Value>> + Send + 'a>>;
@@ -44,16 +45,24 @@ pub trait Tool<U: McpUser>: Send + Sync + 'static {
     fn call<'a>(&'a self, user: &'a U, arguments: Value, request: &'a McpRequest) -> Called<'a>;
 }
 
-/// The HTTP request an MCP call came in. A tool takes from it what a handler would take as an extractor, such as
-/// the password broker to send a link.
+/// The HTTP request an MCP call came in, and the token it carries. A tool takes from it what a handler would take
+/// as an extractor, such as the password broker to send a link, and asks the token what it may do beyond its own
+/// area, such as an opt-in area the tool's checks depend on.
 #[derive(Debug)]
 pub struct McpRequest {
     parts: Parts,
+    token: McpToken,
 }
 
 impl McpRequest {
-    pub(crate) const fn new(parts: Parts) -> Self {
-        Self { parts }
+    pub(crate) const fn new(parts: Parts, token: McpToken) -> Self {
+        Self { parts, token }
+    }
+
+    /// The token the call came with.
+    #[must_use]
+    pub const fn token(&self) -> &McpToken {
+        &self.token
     }
 
     /// `T`, as a handler with a `T` parameter would get it.
