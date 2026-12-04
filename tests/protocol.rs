@@ -512,6 +512,18 @@ async fn the_client_is_noted_as_it_introduces_itself(app: Application) -> larave
     assert!(noted.starts_with("cursorxxx"), "{noted}");
     assert_eq!(noted.chars().count(), 255);
 
+    // ...and without the invisible characters that would turn it around or pass it off as another client...
+    sent(
+        "node",
+        json!({ "_meta": {
+            VERSION_META: "2026-07-28",
+            "io.modelcontextprotocol/clientInfo": { "name": "\u{202E}evil\u{200B}-code\u{2066}\u{FEFF}\u{E0041}" },
+        } }),
+    )
+    .await
+    .assert_ok();
+    assert_eq!(client().await?.as_deref(), Some("evil-code"));
+
     Ok(())
 }
 

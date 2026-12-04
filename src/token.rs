@@ -153,14 +153,44 @@ pub(crate) enum Client<'a> {
     Unknown,
 }
 
-/// A client's name as kept: no control characters, at most [`LONGEST_CLIENT`] characters.
+/// A client's name as kept: no control or format characters, at most [`LONGEST_CLIENT`] characters.
 fn shortened(name: &str) -> String {
     name.chars()
-        .filter(|character| !character.is_control())
+        .filter(|&character| !character.is_control() && !is_format(character))
         .take(LONGEST_CLIENT)
         .collect::<String>()
         .trim()
         .to_owned()
+}
+
+/// Whether `character` is a format character (Unicode's general category `Cf`), such as a right-to-left override or a
+/// zero width space: invisible, yet able to turn a name around or hide in it, so that a holder could pass their token's
+/// client off as another on the administrator's page. The ranges are Unicode 16.0's.
+fn is_format(character: char) -> bool {
+    matches!(
+        character,
+        '\u{AD}'
+            | '\u{600}'..='\u{605}'
+            | '\u{61C}'
+            | '\u{6DD}'
+            | '\u{70F}'
+            | '\u{890}'..='\u{891}'
+            | '\u{8E2}'
+            | '\u{180E}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{206F}'
+            | '\u{FEFF}'
+            | '\u{FFF9}'..='\u{FFFB}'
+            | '\u{110BD}'
+            | '\u{110CD}'
+            | '\u{13430}'..='\u{1343F}'
+            | '\u{1BCA0}'..='\u{1BCA3}'
+            | '\u{1D173}'..='\u{1D17A}'
+            | '\u{E0001}'
+            | '\u{E0020}'..='\u{E007F}'
+    )
 }
 
 /// How long a new token works.
