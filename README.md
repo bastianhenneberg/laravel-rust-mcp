@@ -102,8 +102,10 @@ as a parameter of type `T`, such as `Passwords<User>` to send a link.
 
 A tool that writes runs in a transaction together with its entry in `mcp_actions` (`McpAction`), and a call that
 fails is logged after the rollback. The entry keeps only the arguments the tool's schema declares, without
-secrets: in a field with `password`, `secret`, `token` or `authorization` in its name, or ending in `_key`, whatever
-the case, every text and number becomes `[removed]`, nested ones included, while `true`, `false` and `null` stay, so
+secrets, after the OWASP Logging Cheat Sheet: in a field with `password`, `secret`, `token`, `authorization`,
+`credential`, `cookie` or `session` in its name, ending in `key` (`api_key`, `apikey`, `apiKey`), or with `key`,
+`code`, `codes`, `otp` or `pin` as one of its words (`recovery_codes`, `oneTimeCode`), whatever the case, every text
+and number becomes `[removed]`, nested ones included, while `true`, `false` and `null` stay, so
 a switch such as `password_reset` still shows. Long texts are shortened and anything above 4 KB is replaced by its
 size. Call `prune(before)` from a scheduled task to delete old
 entries.

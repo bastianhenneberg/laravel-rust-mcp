@@ -82,11 +82,25 @@ pub async fn prune(before: Timestamp) -> laravel::Result<u64> {
         .await
 }
 
-/// Words in a field's name that mark it as a secret, compared without regard to case.
-const SECRETS: [&str; 4] = ["password", "secret", "token", "authorization"];
+/// Parts of a field's name that mark it as a secret wherever they appear, compared without regard to case, after the
+/// OWASP Logging Cheat Sheet's data to exclude: passwords, keys, tokens, credentials and session identifiers.
+const SECRETS: [&str; 7] = [
+    "password",
+    "secret",
+    "token",
+    "authorization",
+    "credential",
+    "cookie",
+    "session",
+];
 
-/// The ending of a field's name that marks it as a secret too, as in `api_key`.
-const SECRET_ENDING: &str = "_key";
+/// Words that mark a field as a secret only as a whole word of its name, as in `pin` or `recovery_codes`, so that
+/// `pinned` or `keyboard` stay readable.
+const SECRET_WORDS: [&str; 5] = ["key", "code", "codes", "otp", "pin"];
+
+/// The ending of a field's name that marks it as a secret too, with or without a separator, as in `api_key`, `apikey`
+/// or `apiKey`.
+const SECRET_ENDING: &str = "key";
 
 /// The longest text kept as it is, in characters.
 const LONGEST_TEXT: usize = 200;
@@ -118,9 +132,32 @@ pub(crate) fn loggable(schema: &Value, arguments: &Value) -> Value {
 }
 
 fn is_secret(name: &str) -> bool {
-    let name = name.to_lowercase();
+    let lower = name.to_lowercase();
 
-    SECRETS.iter().any(|secret| name.contains(secret)) || name.ends_with(SECRET_ENDING)
+    SECRETS.iter().any(|secret| lower.contains(secret))
+        || lower.ends_with(SECRET_ENDING)
+        || words(name).any(|word| SECRET_WORDS.contains(&word.as_str()))
+}
+
+/// The words of a field's name, in lower case: split at anything but letters and digits, and where a capital follows
+/// a small letter, as in `oneTimeCode`.
+fn words(name: &str) -> impl Iterator<Item = String> {
+    let mut words: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let mut previous_lower = false;
+    for character in name.chars() {
+        let starts_word = !character.is_alphanumeric() || (character.is_uppercase() && previous_lower);
+        if starts_word && !current.is_empty() {
+            words.push(std::mem::take(&mut current));
+        }
+        if character.is_alphanumeric() {
+            current.extend(character.to_lowercase());
+        }
+        previous_lower = character.is_lowercase();
+    }
+    words.push(current);
+
+    words.into_iter().filter(|word| !word.is_empty())
 }
 
 // Within a secret, only `true`, `false` and `null` stay: a switch such as `password_reset` is never secret itself, and
@@ -178,6 +215,8 @@ mod tests {
     fn secrets_vanish_while_a_switch_named_like_one_stays_readable() {
         let schema = json!({ "properties": {
             "password": {}, "API_KEY": {}, "password_reset": {}, "keyboard": {}, "login": {}, "user": {},
+            "apikey": {}, "oneTimeCode": {}, "otp": {}, "pin": {}, "pinned": {}, "credentials": {}, "cookie": {},
+            "session_id": {}, "country": {},
         } });
 
         let logged = loggable(
@@ -189,6 +228,15 @@ mod tests {
                 "keyboard": "de",
                 "login": { "token": 123_456, "secret": { "value": "abc", "kept": true }, "name": "Ada" },
                 "user": { "recovery_codes": ["a"], "client_secret": ["one", "two"] },
+                "apikey": "sk-456",
+                "oneTimeCode": "123456",
+                "otp": 654_321,
+                "pin": "0000",
+                "pinned": true,
+                "credentials": { "user": "ada", "pass": "x" },
+                "cookie": "laravel_session=abc",
+                "session_id": "abc",
+                "country": "DE",
             }),
         );
 
@@ -200,7 +248,16 @@ mod tests {
                 "password_reset": false,
                 "keyboard": "de",
                 "login": { "token": "[removed]", "secret": { "value": "[removed]", "kept": true }, "name": "Ada" },
-                "user": { "recovery_codes": ["a"], "client_secret": ["[removed]", "[removed]"] },
+                "user": { "recovery_codes": ["[removed]"], "client_secret": ["[removed]", "[removed]"] },
+                "apikey": "[removed]",
+                "oneTimeCode": "[removed]",
+                "otp": "[removed]",
+                "pin": "[removed]",
+                "pinned": true,
+                "credentials": { "user": "[removed]", "pass": "[removed]" },
+                "cookie": "[removed]",
+                "session_id": "[removed]",
+                "country": "DE",
             })
         );
     }
