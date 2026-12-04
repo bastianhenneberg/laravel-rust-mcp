@@ -6,7 +6,7 @@ use laravel::testing::prelude::*;
 use laravel::validation::InvalidInput;
 use laravel_rust_mcp::{
     AREA_CLOSED, AREAS_REQUIRED, AreaState, Areas, Expiry, ListedToken, McpSettings, McpToken, NewToken, OfferedArea,
-    USER, has_tokens, issue, revoke_all_of, tokens_of,
+    TOO_MANY_TOKENS, TokenLimit, USER, has_tokens, issue, revoke_all_of, tokens_of,
 };
 
 fn new_token(areas: &[&str]) -> NewToken {
@@ -205,6 +205,38 @@ async fn revoking_all_deletes_only_those_holders_tokens(_app: Application) -> la
     assert!(!has_tokens(&ada).await?);
     assert!(has_tokens(&bob).await?);
     assert_eq!(McpToken::query().count().await?, 1);
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn a_holder_has_no_more_working_tokens_than_the_limit(_app: Application) -> laravel::Result<()> {
+    assert_eq!(TokenLimit::default(), TokenLimit(20));
+    let ada = User::named("Ada").await?;
+    let bob = User::named("Bob").await?;
+    for _ in 0..3 {
+        issue(&ada, new_token(&["notes"])).await?;
+    }
+
+    let refused = issue(&ada, new_token(&["notes"])).await.unwrap_err();
+    assert_eq!(
+        refused.downcast_ref::<InvalidInput>(),
+        Some(&InvalidInput::new().with("name", TOO_MANY_TOKENS))
+    );
+    assert_eq!(tokens_of(&ada).await?.len(), 3);
+    // Every holder counts their own...
+    issue(&bob, new_token(&["notes"])).await?;
+
+    // ...and only the tokens that still work: an expired one opens nothing, a revoked one is gone...
+    let mut expired = tokens_of(&ada).await?.remove(0);
+    update!(expired {
+        expires_at: Some(laravel::now().timestamp())
+    })
+    .await?;
+    issue(&ada, new_token(&["notes"])).await?;
+    tokens_of(&ada).await?.remove(0).delete().await?;
+    issue(&ada, new_token(&["notes"])).await?;
+    assert_eq!(tokens_of(&ada).await?.len(), 4);
 
     Ok(())
 }

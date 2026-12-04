@@ -21,6 +21,27 @@ pub const AREAS_REQUIRED: &str = "Choose at least one area.";
 /// application doesn't declare. Translate it by this text.
 pub const AREA_CLOSED: &str = "You have no access to this area.";
 
+/// The error under `name` when its holder already has as many working tokens as the [`TokenLimit`] allows. Translate
+/// it by this text.
+pub const TOO_MANY_TOKENS: &str = "There are as many tokens as allowed. Revoke one first.";
+
+/// How many working tokens a holder may have at once, [`TokenLimit::DEFAULT`] unless the application
+/// [sets it](crate::McpServiceProvider::max_tokens_per_holder). Each is a key to the account, so a forgotten heap of
+/// them is a risk nobody looks after; expired tokens open nothing and don't count.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TokenLimit(pub u64);
+
+impl TokenLimit {
+    /// Twenty: enough for every device and program of one person, few enough to keep in view.
+    pub const DEFAULT: Self = Self(20);
+}
+
+impl Default for TokenLimit {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
 /// How recently a token must have been used to count as connected. MCP over HTTP keeps no connection open, so
 /// "connected" means a client used it this recently.
 pub const CONNECTED_WITHIN_MINUTES: i64 = 10;
@@ -226,7 +247,8 @@ pub struct Issued {
 ///
 /// # Errors
 ///
-/// [`AREAS_REQUIRED`] or [`AREA_CLOSED`] under `areas`, or when the token can't be stored.
+/// [`AREAS_REQUIRED`] or [`AREA_CLOSED`] under `areas`, [`TOO_MANY_TOKENS`] under `name`, or when the token can't be
+/// stored.
 pub async fn issue(user: &impl McpHolder, new: NewToken) -> laravel::Result<Issued> {
     if new.areas.is_empty() {
         invalid!(areas => AREAS_REQUIRED);
@@ -241,6 +263,18 @@ pub async fn issue(user: &impl McpHolder, new: NewToken) -> laravel::Result<Issu
         if !reached {
             invalid!(areas => AREA_CLOSED);
         }
+    }
+
+    let limit = *laravel::resolve::<TokenLimit>().await?;
+    let now = laravel::now().timestamp();
+    let working = McpToken::query()
+        .filter(McpToken::holder_type.eq(user.holder_kind()))
+        .filter(McpToken::holder_id.eq(user.mcp_holder_id()))
+        .filter(McpToken::expires_at.is_null() | McpToken::expires_at.gt(now))
+        .count()
+        .await?;
+    if working >= limit.0 {
+        invalid!(name => TOO_MANY_TOKENS);
     }
 
     let secret = str::random(40);

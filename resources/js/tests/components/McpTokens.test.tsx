@@ -86,7 +86,9 @@ describe.each(['de', 'en'])('MCP tokens (%s)', (locale) => {
         const ago = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }).format(-3, 'minute');
         expect(screen.getByText(t('connected', { ago }))).toBeTruthy();
         expect(screen.getByText(new RegExp(t('last_client', { client: 'claude-code 2.1.0' })))).toBeTruthy();
-        expect(screen.getByRole('link', { name: 'Ada Lovelace' }).getAttribute('href')).toBe(connected.holder.href);
+        for (const link of screen.getAllByRole('link', { name: 'Ada Lovelace' })) {
+            expect(link.getAttribute('href')).toBe(connected.holder.href);
+        }
         expect(screen.queryByRole('button', { name: t('revoke_label', { name: 'Desktop' }) })).toBeNull();
         expect(screen.getByRole('button', { name: t('revoke_label', { name: token.name }) })).toBeTruthy();
     });
@@ -104,7 +106,11 @@ describe.each(['de', 'en'])('MCP tokens (%s)', (locale) => {
 
         const holder = { name: 'Import', href: '/administration/service-accounts/1/edit', kind: 'Service account' };
         render(<McpTokenList tokens={[{ ...token, id: 9, holder }]} />, { wrapper: Ui });
-        expect(screen.getByText('Service account')).toBeTruthy();
+        // In its own column from `sm` on, and under the token's name on a phone...
+        const named = screen.getAllByRole('link', { name: 'Import' });
+        expect(named).toHaveLength(2);
+        expect(named.map((link) => Boolean(link.closest('.sm\\:hidden')))).toEqual([false, true]);
+        expect(screen.getAllByText('Service account')).toHaveLength(2);
     });
 
     it('makes a token with the usual areas ticked and the others only on request, after the password', async () => {

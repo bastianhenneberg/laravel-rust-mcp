@@ -30,8 +30,8 @@ pub use area::{Area, Areas, McpHolder, OfferedArea, USER};
 pub use audit::{McpAction, Outcome, SecretFields, Source, prune, record_from_browser};
 pub use settings::{AreaState, McpSettings};
 pub use token::{
-    AREA_CLOSED, AREAS_REQUIRED, CONNECTED_WITHIN_MINUTES, Expiry, Issued, ListedToken, McpToken, NewToken, has_tokens,
-    issue, revoke_all_of, tokens_of,
+    AREA_CLOSED, AREAS_REQUIRED, CONNECTED_WITHIN_MINUTES, Expiry, Issued, ListedToken, McpToken, NewToken,
+    TOO_MANY_TOKENS, TokenLimit, has_tokens, issue, revoke_all_of, tokens_of,
 };
 pub use tool::{ARGUMENTS_UNREADABLE, Called, McpRequest, Tool, Tools, arguments};
 
@@ -43,6 +43,7 @@ pub struct McpServiceProvider<U: McpHolder + 'static> {
     areas: Areas,
     tools: Tools<U>,
     secrets: SecretFields,
+    token_limit: TokenLimit,
     user: PhantomData<fn() -> U>,
 }
 
@@ -55,6 +56,7 @@ impl<U: McpHolder + 'static> McpServiceProvider<U> {
             areas: Areas::new(areas),
             tools: Tools::new(tools),
             secrets: SecretFields::default(),
+            token_limit: TokenLimit::DEFAULT,
             user: PhantomData,
         }
     }
@@ -67,6 +69,13 @@ impl<U: McpHolder + 'static> McpServiceProvider<U> {
         self.secrets = SecretFields::new(names);
         self
     }
+
+    /// Lets each holder have at most `count` working tokens at once instead of [`TokenLimit::DEFAULT`].
+    #[must_use]
+    pub fn max_tokens_per_holder(mut self, count: u64) -> Self {
+        self.token_limit = TokenLimit(count);
+        self
+    }
 }
 
 impl<U: McpHolder + 'static> std::fmt::Debug for McpServiceProvider<U> {
@@ -75,6 +84,7 @@ impl<U: McpHolder + 'static> std::fmt::Debug for McpServiceProvider<U> {
             .field("areas", &self.areas)
             .field("tools", &self.tools)
             .field("secrets", &self.secrets)
+            .field("token_limit", &self.token_limit)
             .finish()
     }
 }
@@ -85,6 +95,7 @@ impl<U: McpHolder + 'static> ServiceProvider for McpServiceProvider<U> {
         app.instance(self.areas.clone());
         app.instance(self.tools.clone());
         app.instance(self.secrets.clone());
+        app.instance(self.token_limit);
     }
 }
 

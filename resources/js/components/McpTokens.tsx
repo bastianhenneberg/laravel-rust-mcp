@@ -155,24 +155,27 @@ export function McpTokenList({
         );
 
     const everyones = tokens.some((token) => token.holder);
+    const holderOf = ({ holder }: McpToken) => (
+        <span className="flex flex-wrap items-center gap-2">
+            {holder?.href ? (
+                <Link href={holder.href} className="underline underline-offset-4">
+                    {holder.name}
+                </Link>
+            ) : (
+                holder?.name
+            )}
+            {holder?.kind && <Badge variant="outline">{holder.kind}</Badge>}
+        </span>
+    );
     const columns: McpTableColumn<McpToken>[] = [
         ...(everyones
             ? [
                   {
                       id: 'holder',
                       header: t('mcp.tokens.columns.holder'),
-                      cell: ({ holder }: McpToken) => (
-                          <span className="flex flex-wrap items-center gap-2">
-                              {holder?.href ? (
-                                  <Link href={holder.href} className="underline underline-offset-4">
-                                      {holder.name}
-                                  </Link>
-                              ) : (
-                                  holder?.name
-                              )}
-                              {holder?.kind && <Badge variant="outline">{holder.kind}</Badge>}
-                          </span>
-                      ),
+                      // On a phone the holder stands under the token's name, leaving room for revoking...
+                      showFrom: 'sm' as const,
+                      cell: holderOf,
                   },
               ]
             : []),
@@ -181,7 +184,8 @@ export function McpTokenList({
             header: t('mcp.tokens.columns.name'),
             sortable: true,
             cell: (token) => (
-                <div className="flex min-w-40 flex-wrap items-center gap-2">
+                <div className="flex min-w-32 flex-wrap items-center gap-2">
+                    {token.holder && <div className="w-full sm:hidden">{holderOf(token)}</div>}
                     <span className="font-medium break-all">{token.name}</span>
                     {token.connected && token.last_used_at && (
                         <Badge variant="secondary">{t('mcp.tokens.connected', { ago: ago(token.last_used_at) })}</Badge>

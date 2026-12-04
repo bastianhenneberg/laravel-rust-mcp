@@ -220,7 +220,8 @@ pub fn configure() -> ApplicationBuilder {
         })
         .with_providers(|providers| {
             let tools: [Arc<dyn Tool<User>>; 3] = [Arc::new(ListNotes), Arc::new(AddNote), Arc::new(CountUsers)];
-            providers.add(McpServiceProvider::new([NOTES, ADMIN], tools));
+            // A small limit, so that a test reaches it in a few tokens...
+            providers.add(McpServiceProvider::new([NOTES, ADMIN], tools).max_tokens_per_holder(3));
         })
         .with_routing(|routing, _| {
             routing.api(laravel_rust_mcp::routes::<User>).api_prefix("");

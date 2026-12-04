@@ -125,7 +125,9 @@ writes an entry with the source `Web`, no token, and `me` under `by` in its argu
 ## Tokens
 
 `issue(&user, NewToken { .. })` makes a token and returns it once in plain text as `cm_<id>_<secret>`. Prove
-first that whoever asks is the user, such as with their password. `tokens_of(&user)` lists a user's tokens, and
+first that whoever asks is the user, such as with their password. A holder has at most 20 working tokens at once,
+expired ones not counted: the next is refused with `TOO_MANY_TOKENS` under `name`. Change the number with
+`McpServiceProvider::new(..).max_tokens_per_holder(n)`. `tokens_of(&user)` lists a user's tokens, and
 `ListedToken` is a token as a page shows it, with the URL that revokes it.
 
 ## Components
