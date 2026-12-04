@@ -151,7 +151,7 @@ laravel::feature::deactivate(laravel_rust_mcp_access::endpoint).await?;
 
 `laravel mcp-access:disable` and `laravel mcp-access:enable` do the same, and so does the settings page. The pages for looking after tokens and the settings are not behind the switch: tokens can still be revoked while MCP is off, and MCP switched on again.
 
-Apart from the switch, the settings keep each area on, to reading only, or off (`McpSettings`, stored under `mcp-access.areas`). Switching MCP off and on again leaves them as they were.
+Apart from the switch, the settings keep each area on, to reading only, or off (`McpSettings`, stored under `mcp-access_areas`). Switching MCP off and on again leaves them as they were.
 
 `laravel_rust_mcp_access::menu()` lists the package's pages you mounted, for your menu, with their label key, link and flag. Show each to whoever passes the guard you mounted it behind.
 
@@ -202,7 +202,7 @@ Besides the pages for the tokens, the log and the settings, `vendor/mcp-access/c
 
 A tool implements `Tool<User>`: its name (`area_action`), its area, its `Effect`, a description in the user's language, the JSON Schema of its arguments, and `call`. Check the same policy as the page's handler before reading the arguments, then read them with `arguments::<T>()`, which applies `T`'s rules as a form would (rules that need a request, such as `current_password`, don't run). Errors become the client's answer: `404` as "not found", `403` as a missing permission, `InvalidInput` as the messages by field, anything else as an internal error, which is reported and not shown.
 
-The effect is what a call does: `Effect::Reads`, `Creates` (something new on every call, such as a record or a mail), `Updates` (sets something to what the arguments say) or `Deletes`. Tokens that may only read see only tools that read, every call of the others is logged, and clients learn from it whether a tool is read-only, may overwrite or remove something, and may be called twice safely (`readOnlyHint`, `destructiveHint`, `idempotentHint`), so they ask the user only when it matters.
+The effect is what a call does: `Effect::Reads`, `Creates` (something new on every call, such as a record or a mail), `Updates` (sets something to what the arguments say) or `Deletes`. Tokens that may only read see only tools that read, every call of the others is logged, and clients learn from it whether a tool is read-only, may overwrite or remove something, and may be called twice safely (`readOnlyHint`, `destructiveHint`, `idempotentHint`), so they ask the user only when it matters. Every tool says `openWorldHint: false`: it works on the application's own data, not on an open world such as a web search.
 
 `call` also gets the request the call came in, as `McpRequest`. Its `extract::<T>()` gives what a handler would get as a parameter of type `T`, such as `Passwords<User>` to send a link.
 
@@ -314,6 +314,7 @@ After `cargo update`, run `laravel mcp-access:ui` with `ui`, so the pages in `re
 
 - **A soft token limit.** Counting and creating take no lock, so two requests at the same moment may end one over the limit. It is there to stop tokens piling up, not to count them exactly.
 - **No sessions, no notifications.** The endpoint answers each request on its own; it sends nothing unasked.
+- **Clients from mid-2025 on.** Protocol version 2025-03-26 isn't offered: a client that speaks only that one, such as one built on the TypeScript SDK before 1.13, gets 2025-11-25 back from `initialize` and stops there with its own message. A request after `initialize` without `MCP-Protocol-Version` gets `400` with `-32020`.
 
 ## Developing
 

@@ -4,6 +4,7 @@ use std::sync::Arc;
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use laravel::axum::body::Body;
+use laravel::axum::http::HeaderMap;
 use laravel::axum::http::request::Parts;
 use laravel::db;
 use laravel::feature;
@@ -48,7 +49,7 @@ pub(crate) async fn serve<U: McpHolder + 'static>(
         ),
         Err(error) => return Err(error),
     };
-    if !same_origin(&request) {
+    if !same_origin(request.headers(), laravel::url::to("/").trim_end_matches('/')) {
         return Ok(StatusCode::FORBIDDEN.into_response());
     }
 
@@ -306,17 +307,21 @@ fn unauthenticated() -> Response {
 }
 
 /// Whether a browser's request comes from the application's own pages; clients other than browsers send no origin.
-fn same_origin(request: &Request) -> bool {
-    request
-        .header("origin")
-        .is_none_or(|origin| origin == laravel::url::to("/").trim_end_matches('/'))
+/// An origin sent twice, or one that isn't visible ASCII, is no origin of ours.
+fn same_origin(headers: &HeaderMap, own: &str) -> bool {
+    let mut origins = headers.get_all("origin").iter();
+    let Some(origin) = origins.next() else {
+        return true;
+    };
+
+    origins.next().is_none() && origin.as_bytes() == own.as_bytes()
 }
 
 /// Whether the request speaks a version that carries its version in every request, checked as its version asks: since
 /// 2026-07-28 the headers must say what the body says and `_meta` must name the client's capabilities; before, a
 /// request after `initialize` names its version in a header.
 fn is_stateless(request: &Request, method: &str, params: &Value) -> Result<bool, ErrorData> {
-    let header = sole_header(request, "mcp-protocol-version")?;
+    let header = sole_header(request.headers(), "mcp-protocol-version")?;
     let Some(asked) = meta(params, VERSION_META) else {
         return match header {
             Some(header) if INITIALIZED.iter().any(|version| version.as_str() == header) => Ok(false),
@@ -338,13 +343,13 @@ fn is_stateless(request: &Request, method: &str, params: &Value) -> Result<bool,
             "The MCP-Protocol-Version header is missing or doesn't match the body.",
         ));
     }
-    if sole_header(request, "mcp-method")? != Some(method) {
+    if sole_header(request.headers(), "mcp-method")? != Some(method) {
         return Err(header_mismatch(
             "The Mcp-Method header is missing or doesn't match the body.",
         ));
     }
     if method == "tools/call" {
-        let named = sole_header(request, "mcp-name")?.and_then(decoded);
+        let named = sole_header(request.headers(), "mcp-name")?.and_then(decoded);
         if named.is_none() || named.as_deref() != params.get("name").and_then(Value::as_str) {
             return Err(header_mismatch(
                 "The Mcp-Name header is missing or doesn't match the body.",
@@ -364,8 +369,8 @@ fn meta<'a>(params: &'a Value, key: &str) -> Option<&'a Value> {
 
 /// A header the request sends once, if at all: sent twice, a gateway might route by one value and the server read
 /// the other.
-fn sole_header<'a>(request: &'a Request, name: &str) -> Result<Option<&'a str>, ErrorData> {
-    let mut values = request.headers().get_all(name).iter();
+fn sole_header<'a>(headers: &'a HeaderMap, name: &str) -> Result<Option<&'a str>, ErrorData> {
+    let mut values = headers.get_all(name).iter();
     let Some(value) = values.next() else {
         return Ok(None);
     };
@@ -489,4 +494,55 @@ fn internal(error: laravel::Error) -> ErrorData {
 
 fn to_value(value: &impl serde::Serialize) -> Value {
     serde_json::to_value(value).unwrap_or(Value::Null)
+}
+
+#[cfg(test)]
+mod tests {
+    use laravel::axum::http::{HeaderMap, HeaderValue};
+
+    use super::{same_origin, sole_header};
+
+    const OWN: &str = "https://app.example";
+
+    fn headers(name: &'static str, values: &[&[u8]]) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        for value in values {
+            headers.append(name, HeaderValue::from_bytes(value).expect("a valid header value"));
+        }
+        headers
+    }
+
+    #[test]
+    fn only_the_applications_own_origin_sent_once_or_none_may_call() {
+        assert!(same_origin(&HeaderMap::new(), OWN));
+        assert!(same_origin(&headers("origin", &[b"https://app.example"]), OWN));
+
+        for refused in [
+            headers("origin", &[b"https://elsewhere.example"]),
+            headers("origin", &[b"https://app.example\xff"]),
+            headers("origin", &["https://\u{e4}pp.example".as_bytes()]),
+            headers("origin", &[b"https://app.example", b"https://app.example"]),
+            headers("origin", &[b"https://app.example", b"https://elsewhere.example"]),
+            headers("origin", &[b"https://elsewhere.example", b"https://app.example"]),
+        ] {
+            assert!(!same_origin(&refused, OWN), "{refused:?}");
+        }
+    }
+
+    #[test]
+    fn a_header_the_protocol_reads_counts_only_when_sent_once_in_visible_characters() {
+        assert_eq!(sole_header(&HeaderMap::new(), "mcp-method").ok(), Some(None));
+        assert_eq!(
+            sole_header(&headers("mcp-method", &[b"ping"]), "mcp-method").ok(),
+            Some(Some("ping"))
+        );
+
+        for refused in [
+            headers("mcp-method", &[b"ping", b"ping"]),
+            headers("mcp-method", &[b"ping", b"tools/call"]),
+            headers("mcp-method", &[b"ping\xff"]),
+        ] {
+            assert!(sole_header(&refused, "mcp-method").is_err(), "{refused:?}");
+        }
+    }
 }

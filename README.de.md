@@ -151,7 +151,7 @@ laravel::feature::deactivate(laravel_rust_mcp_access::endpoint).await?;
 
 `laravel mcp-access:disable` und `laravel mcp-access:enable` tun dasselbe, ebenso die Einstellungsseite. Die Seiten zur Token-Verwaltung und die Einstellungen liegen nicht hinter dem Schalter: Tokens lassen sich auch bei ausgeschaltetem MCP widerrufen, und MCP lässt sich wieder einschalten.
 
-Neben dem Schalter halten die Einstellungen jeden Bereich an, nur lesend oder aus (`McpSettings`, gespeichert unter `mcp-access.areas`). Aus- und wieder Einschalten lässt sie, wie sie waren.
+Neben dem Schalter halten die Einstellungen jeden Bereich an, nur lesend oder aus (`McpSettings`, gespeichert unter `mcp-access_areas`). Aus- und wieder Einschalten lässt sie, wie sie waren.
 
 `laravel_rust_mcp_access::menu()` liefert die Seiten des Pakets, die du eingehängt hast, für dein Menü, mit Textschlüssel, Link und Flag. Zeige jede jedem, der die Prüfung besteht, hinter die du sie gehängt hast.
 
@@ -202,7 +202,7 @@ Neben den Seiten für Tokens, Protokoll und Einstellungen hat `vendor/mcp-access
 
 Ein Werkzeug implementiert `Tool<User>`: seinen Namen (`bereich_aktion`), seinen Bereich, seinen `Effect`, eine Beschreibung in der Sprache des Benutzers, das JSON Schema seiner Argumente und `call`. Prüfe dieselbe Policy wie der Handler der Seite, bevor du die Argumente liest, und lies sie dann mit `arguments::<T>()`, das die Regeln von `T` anwendet wie ein Formular (Regeln, die eine Anfrage brauchen, etwa `current_password`, laufen nicht). Fehler werden zur Antwort an den Client: `404` als „nicht gefunden“, `403` als fehlendes Recht, `InvalidInput` als Meldungen je Feld, alles andere als interner Fehler, der gemeldet und nicht gezeigt wird.
 
-Die Wirkung sagt, was ein Aufruf tut: `Effect::Reads`, `Creates` (bei jedem Aufruf etwas Neues, etwa einen Datensatz oder eine Mail), `Updates` (setzt etwas auf das, was die Argumente sagen) oder `Deletes`. Tokens, die nur lesen dürfen, sehen nur lesende Werkzeuge, jeder Aufruf der anderen wird protokolliert, und Clients erfahren daraus, ob ein Werkzeug nur liest, etwas überschreiben oder entfernen kann und ob ein zweiter Aufruf gefahrlos ist (`readOnlyHint`, `destructiveHint`, `idempotentHint`), damit sie den Benutzer nur fragen, wenn es darauf ankommt.
+Die Wirkung sagt, was ein Aufruf tut: `Effect::Reads`, `Creates` (bei jedem Aufruf etwas Neues, etwa einen Datensatz oder eine Mail), `Updates` (setzt etwas auf das, was die Argumente sagen) oder `Deletes`. Tokens, die nur lesen dürfen, sehen nur lesende Werkzeuge, jeder Aufruf der anderen wird protokolliert, und Clients erfahren daraus, ob ein Werkzeug nur liest, etwas überschreiben oder entfernen kann und ob ein zweiter Aufruf gefahrlos ist (`readOnlyHint`, `destructiveHint`, `idempotentHint`), damit sie den Benutzer nur fragen, wenn es darauf ankommt. Jedes Werkzeug meldet `openWorldHint: false`: Es arbeitet mit den Daten der Anwendung, nicht in einer offenen Welt wie eine Websuche.
 
 `call` bekommt auch die Anfrage, mit der der Aufruf kam, als `McpRequest`. Sein `extract::<T>()` liefert, was ein Handler als Parameter vom Typ `T` bekäme, etwa `Passwords<User>`, um einen Link zu schicken.
 
@@ -314,6 +314,7 @@ Nach `cargo update` mit `ui` `laravel mcp-access:ui` ausführen, damit die Seite
 
 - **Eine weiche Token-Grenze.** Zählen und Anlegen nehmen keine Sperre, zwei Anfragen im selben Moment können also eines über der Grenze enden lassen. Sie soll verhindern, dass sich Tokens ansammeln, nicht genau zählen.
 - **Keine Sitzungen, keine Benachrichtigungen.** Der Endpunkt beantwortet jede Anfrage für sich; ungefragt schickt er nichts.
+- **Clients ab Mitte 2025.** Die Protokollversion 2025-03-26 bietet er nicht an: Ein Client, der nur diese spricht, etwa einer auf dem TypeScript-SDK vor 1.13, bekommt von `initialize` 2025-11-25 zurück und hört dort mit seiner eigenen Meldung auf. Eine Anfrage nach `initialize` ohne `MCP-Protocol-Version` bekommt `400` mit `-32020`.
 
 ## Entwickeln
 

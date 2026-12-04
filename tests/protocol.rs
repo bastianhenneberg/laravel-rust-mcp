@@ -333,16 +333,12 @@ async fn the_newest_version_needs_its_headers_to_say_what_the_body_says(app: App
         modern(&app, &token, "ping", json!({}))
             .header("mcp-protocol-version", "2025-06-18")
             .header("mcp-method", "ping"),
-        // The method: missing, another, or twice...
+        // The method: missing or another (twice: `server`'s unit tests, a test request holds a header once)...
         modern(&app, &token, "ping", json!({})).header("mcp-protocol-version", "2026-07-28"),
         modern(&app, &token, "tools/call", notes.clone())
             .header("mcp-protocol-version", "2026-07-28")
             .header("mcp-method", "tools/list")
             .header("mcp-name", "notes_list"),
-        modern(&app, &token, "ping", json!({}))
-            .header("mcp-protocol-version", "2026-07-28")
-            .header("mcp-method", "ping")
-            .header("mcp-method", "tools/call"),
         // The tool: missing, another, or encoded as another...
         modern(&app, &token, "tools/call", notes.clone())
             .header("mcp-protocol-version", "2026-07-28")
@@ -496,6 +492,8 @@ async fn what_isnt_a_single_request_gets_the_protocols_answer(app: Application) 
             .assert_status(400)
             .assert_json(json!({ "jsonrpc": "2.0", "id": null, "error": { "code": -32700 } }));
     }
+    // An origin other than the application's (sent twice or in other than visible ASCII: `server`'s unit tests, a
+    // test request sends neither)...
     authorized(app.post("/mcp"))
         .header("origin", "https://elsewhere.example")
         .json(json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" }))

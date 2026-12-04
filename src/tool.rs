@@ -47,8 +47,9 @@ pub trait Tool<U: McpHolder>: Send + Sync + 'static {
 }
 
 /// What a [`Tool`] does when called, which clients read as its `readOnlyHint`, `destructiveHint` and
-/// `idempotentHint`.
+/// `idempotentHint`. Every tool says `openWorldHint: false`: it works on the application's own data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Effect {
     /// Only reads, such as listing users.
     Reads,
