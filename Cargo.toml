@@ -22,7 +22,7 @@ features = ["laravel-rust/database-postgres"]
 ignored-paths = ["database/migrations/*.rs", "tests/migrations/*.rs"]
 
 [dependencies]
-laravel-rust = { version = "0.2.0", default-features = false, features = ["database", "inertia"] }
+laravel-rust = { version = "0.2.0", default-features = false, features = ["database"] }
 rmcp = { version = "3.12", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -31,7 +31,7 @@ subtle = "2.6"
 unicode-general-category = "1.1"
 
 [dev-dependencies]
-laravel-rust = { version = "0.2.0", default-features = false, features = ["database", "database-postgres", "inertia"] }
+laravel-rust = { version = "0.2.0", default-features = false, features = ["database", "database-postgres"] }
 serde_json = "1"
 
 # Lint set of the Pragmatic Rust Guidelines (M-STATIC-VERIFICATION), plus the rules of AGENTS.md.

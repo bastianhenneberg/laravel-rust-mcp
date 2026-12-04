@@ -13,6 +13,7 @@
 
 mod area;
 mod audit;
+mod commands;
 mod server;
 mod settings;
 mod token;
@@ -92,6 +93,8 @@ impl<U: McpHolder + 'static> std::fmt::Debug for McpServiceProvider<U> {
 impl<U: McpHolder + 'static> ServiceProvider for McpServiceProvider<U> {
     fn register(&self, app: &mut Registrar) {
         app.migrations().add(migrations());
+        app.discover(env!("CARGO_CRATE_NAME"));
+        app.instance(commands::IssueToUser(commands::issue_to_user::<U>));
         app.instance(self.areas.clone());
         app.instance(self.tools.clone());
         app.instance(self.secrets.clone());
