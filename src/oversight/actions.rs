@@ -82,8 +82,8 @@ pub async fn list(visible: Visible, filter: &ActionFilter) -> laravel::Result<Pa
 /// The log entries `visible` keeps, filtered as asked, newest first unless asked otherwise.
 async fn within(visible: Condition, filter: &ActionFilter) -> laravel::Result<Paginator<McpAction>> {
     let mut query = McpAction::query().filter(visible);
-    if let Some(holder) = &filter.holder {
-        query = query.filter(Visible::named(holder));
+    if let Some(holder) = filter.holder() {
+        query = query.filter(McpAction::holder_type.eq(holder.kind) & McpAction::holder_id.eq(holder.id));
     }
     if let Some(token) = filter.token {
         query = query.filter(McpAction::token_id.eq(token));
@@ -94,11 +94,15 @@ async fn within(visible: Condition, filter: &ActionFilter) -> laravel::Result<Pa
     if let Some(outcome) = filter.outcome {
         query = query.filter(McpAction::outcome.eq(outcome));
     }
+    // A day beyond the last moment a timestamp holds: nothing happened from then on, and everything up to then...
     if let Some(from) = filter.from {
-        query = query.filter(McpAction::created_at.ge(listing::start_of(from)?));
+        query = match listing::start_of(from) {
+            Some(start) => query.filter(McpAction::created_at.ge(start)),
+            None => query.filter(db::any(Vec::<Condition>::new())),
+        };
     }
-    if let Some(to) = filter.to {
-        query = query.filter(McpAction::created_at.lt(listing::start_of(to)?.plus(1.days())));
+    if let Some(end) = filter.to.and_then(listing::end_of) {
+        query = query.filter(McpAction::created_at.lt(end));
     }
 
     let (ActionSort::Created, direction) = filter.sorting();

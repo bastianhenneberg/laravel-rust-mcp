@@ -179,6 +179,8 @@ import { McpUi } from '@/vendor/mcp/ui';
 
 `DataTable` bekommt `McpTableProps` aus derselben Datei: Spalten, Zeilen, eine Beschriftung, den Text für keine Zeilen, und mit `query` und `pages` sortiert, filtert und blättert der Server die Liste. Ihre `filters` kommen als Daten, `McpTableFilter`, eine Auswahl unter Optionen oder ein Tag, damit deine Tabelle sie mit ihren eigenen Filtern zeichnet. Außerdem brauchen die Seiten `react` 19 und `@inertiajs/react` 3.
 
+Nach einer Änderung flasht das Paket einen Toast, `flash.toast`, dessen `message` ein Schlüssel seiner Texte ist, etwa `mcp.tokens.revoked`. Ein Toast erscheint auf der Seite, zu der die Änderung führt, deshalb liegen nur die Texte der Toasts in `@/vendor/mcp/toasts` (`toasts`, nach Sprache), klein genug, um mit jeder Seite zu laden; die übrigen Texte kommen mit den Seiten. Schlag den Schlüssel eines Toasts dort nach, wenn deine Übersetzungen keinen haben.
+
 Neben den Seiten für Tokens, Protokoll und Einstellungen hat `vendor/mcp/components/McpTokens` den `McpTokensSection`, die eigenen Tokens eines Benutzers mit einem Dialog für ein neues und dem neuen, einmal gezeigt, und `McpTokenList` für die Liste eines Administrators. `vendor/mcp/components/McpActions` hat `McpActionLog`, das Protokoll dessen, was Tokens getan haben, und `McpActionsSection`, die letzten eigenen Einträge eines Benutzers. Das Paket bringt seine Texte auf Deutsch und Englisch mit (`vendor/mcp/i18n`); jeden Text kannst du unter demselben Schlüssel in den Übersetzungen überschreiben, die deine Seiten teilen.
 
 ## Der Endpunkt
@@ -265,6 +267,35 @@ In URLs und Filtern steht ein Inhaber als `<art>:<id>`, etwa `user:5`.
 | `laravel mcp:ui` | Schreibt die Seiten nach `resources/js` (mit `ui`). |
 
 Ein Token aus der Konsole erreicht nicht mehr, als sein Benutzer darf, wie eines von einer Seite.
+
+## Ohne Inertia
+
+Lass das Feature `ui` aus: Endpunkt und Werkzeuge brauchen es nicht, die Routen der Einstellungen und der Token-Verwaltung antworten mit JSON (siehe [Die Routen](#die-routen)), und die Rust-Funktionen des Kerns tragen eigene Seiten. Die Tokens eines Benutzers in einer einfachen HTML-View `resources/views/tokens/index.html`, und ein neues, einmal gezeigt:
+
+```rust,ignore
+use laravel::auth::Auth;
+use laravel::prelude::*;
+use laravel::view::{View, data, view};
+use laravel_rust_mcp::{Expiry, NewToken, issue, tokens_of};
+
+pub async fn index(auth: Auth<User>) -> laravel::Result<View> {
+    let me = auth.user().await?.or_abort(401)?;
+    let tokens = tokens_of(&me).await?;
+
+    Ok(view("tokens.index", data! { tokens }))
+}
+
+pub async fn store(auth: Auth<User>) -> laravel::Result<View> {
+    let me = auth.user().await?.or_abort(401)?;
+    let new = NewToken { name: "Laptop".into(), expiry: Expiry::Quarter, read_only: true, areas: vec!["notes".into()] };
+    // Das Geheimnis steht dieses eine Mal in `plain`, danach nie wieder.
+    let issued = issue(&me, new).await?;
+
+    Ok(view("tokens.created", data! { plain => issued.plain }))
+}
+```
+
+Für die Tokens aller und das Protokoll nehmen `oversight::tokens::list` und `oversight::actions::list` das `Visible`, das dein `McpAdministration` antwortet, und einen Filter, wie die Seiten.
 
 ## Aktualisieren
 

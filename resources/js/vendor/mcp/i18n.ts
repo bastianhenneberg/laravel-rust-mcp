@@ -1,10 +1,13 @@
 import { usePage } from '@inertiajs/react';
 
+import { toasts } from './toasts';
+
 type Translations = { [key: string]: string | Translations };
 
 // The package's own wording. An application overrides any of it under the same key in the
 // translations it shares with every page...
 const en = {
+    ...toasts.en,
     'mcp.tokens.title': 'MCP access',
     'mcp.tokens.description':
         'Personal tokens that let an MCP client such as Claude Code work in your name. A token can never do more than you.',
@@ -35,8 +38,6 @@ const en = {
     'mcp.tokens.command_hint': 'To connect Claude Code, run this in a terminal:',
     'mcp.tokens.copy_command': 'Copy command',
     'mcp.tokens.copied': 'Copied.',
-    'mcp.tokens.revoked': 'Token revoked.',
-    'mcp.tokens.revoked_all': 'Tokens revoked: :count.',
     'mcp.overview.tokens_title': 'MCP access',
     'mcp.overview.tokens_hint': 'The tokens of every account. “Connected” means used within the last 10 minutes.',
     'mcp.overview.actions_title': 'MCP log',
@@ -69,7 +70,6 @@ const en = {
     'mcp.settings.states.on': 'On',
     'mcp.settings.states.read_only': 'Read only',
     'mcp.settings.states.off': 'Off',
-    'mcp.settings.saved': 'MCP settings saved.',
     'mcp.tokens.done': 'Done',
     'mcp.tokens.never_used': 'Never used',
     'mcp.tokens.columns.holder': 'Account',
@@ -107,6 +107,7 @@ const en = {
 export type MessageKey = keyof typeof en;
 
 const de: Record<MessageKey, string> = {
+    ...toasts.de,
     'mcp.tokens.title': 'MCP-Zugänge',
     'mcp.tokens.description':
         'Persönliche Tokens, mit denen ein MCP-Client wie Claude Code in deinem Namen arbeitet. Ein Token kann nie mehr als du.',
@@ -137,8 +138,6 @@ const de: Record<MessageKey, string> = {
     'mcp.tokens.command_hint': 'Um Claude Code zu verbinden, führe das in einem Terminal aus:',
     'mcp.tokens.copy_command': 'Befehl kopieren',
     'mcp.tokens.copied': 'Kopiert.',
-    'mcp.tokens.revoked': 'Token widerrufen.',
-    'mcp.tokens.revoked_all': 'Tokens widerrufen: :count.',
     'mcp.overview.tokens_title': 'MCP-Zugänge',
     'mcp.overview.tokens_hint': 'Die Tokens aller Konten. „Verbunden“ heißt: in den letzten 10 Minuten benutzt.',
     'mcp.overview.actions_title': 'MCP-Protokoll',
@@ -172,7 +171,6 @@ const de: Record<MessageKey, string> = {
     'mcp.settings.states.on': 'An',
     'mcp.settings.states.read_only': 'Nur lesen',
     'mcp.settings.states.off': 'Aus',
-    'mcp.settings.saved': 'MCP-Einstellungen gespeichert.',
     'mcp.tokens.done': 'Fertig',
     'mcp.tokens.never_used': 'Noch nie benutzt',
     'mcp.tokens.columns.holder': 'Konto',

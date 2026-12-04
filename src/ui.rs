@@ -26,7 +26,7 @@ macro_rules! ui_file {
 
 /// Every file the package writes, by its path under `resources/js`, the same in this repository and in the
 /// application. A test checks the list against the folders.
-const FILES: [(&str, &str); 8] = [
+const FILES: [(&str, &str); 9] = [
     ui_file!("pages/vendor/mcp/Actions.tsx"),
     ui_file!("pages/vendor/mcp/Settings.tsx"),
     ui_file!("pages/vendor/mcp/Tokens.tsx"),
@@ -34,6 +34,7 @@ const FILES: [(&str, &str); 8] = [
     ui_file!("vendor/mcp/components/McpTokens.tsx"),
     ui_file!("vendor/mcp/frame.tsx"),
     ui_file!("vendor/mcp/i18n.ts"),
+    ui_file!("vendor/mcp/toasts.ts"),
     ui_file!("vendor/mcp/ui.tsx"),
 ];
 

@@ -6,7 +6,9 @@ use common::User;
 use laravel::db::Json;
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
-use laravel_rust_mcp::{McpAction, McpToken, Outcome, OwnTokens, Source, USER};
+use laravel::time::civil::Date;
+use laravel_rust_mcp::oversight::actions::{self, ActionFilter};
+use laravel_rust_mcp::{McpAction, McpToken, Outcome, OwnTokens, Source, USER, Visible};
 use serde_json::Value;
 
 async fn admin(name: &str) -> laravel::Result<User> {
@@ -237,22 +239,105 @@ async fn a_holder_that_is_no_holder_is_not_found(app: Application) -> laravel::R
             .await
             .assert_status(404);
     }
-    for holder in ["user:abc".to_owned(), format!("robot:{}", ada.id)] {
-        app.get(format!("/oversight/mcp/tokens?holder={holder}"))
+    assert_eq!(McpToken::query().count().await?, 1);
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn a_holder_filter_that_names_no_holder_is_dropped_like_every_unreadable_filter(
+    app: Application,
+) -> laravel::Result<()> {
+    let olga = admin("Olga").await?;
+    let ada = User::named("Ada").await?;
+    token_of(&ada).await?;
+    logged(&ada, Source::Mcp, json!({})).await?;
+
+    for (list, rows) in [("tokens", "tokens"), ("actions", "actions")] {
+        app.get(format!("/oversight/mcp/{list}?holder=user:abc"))
             .header("accept", "application/json")
             .acting_as(&olga)
             .await
             .assert_ok()
-            .assert_json_count_at("tokens", 0);
-        app.get(format!("/oversight/mcp/actions?holder={holder}"))
-            .header("accept", "application/json")
-            .acting_as(&olga)
-            .await
-            .assert_ok()
-            .assert_json_count_at("actions", 0);
+            .assert_json_count_at(rows, 1)
+            .assert_json_path("query.holder", Value::Null);
     }
 
-    assert_eq!(McpToken::query().count().await?, 1);
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn a_holder_nobody_may_see_or_nobody_is_lists_nothing_and_keeps_the_filter(
+    app: Application,
+) -> laravel::Result<()> {
+    let olga = admin("Olga").await?;
+    let ada = User::named("Ada").await?;
+    let root = User::named("Root").await?;
+    token_of(&ada).await?;
+    token_of(&root).await?;
+    logged(&ada, Source::Mcp, json!({})).await?;
+    logged(&root, Source::Mcp, json!({})).await?;
+
+    for holder in [
+        format!("robot:{}", ada.id),
+        format!("user:{}", ada.id + 1000),
+        format!("user:{}", root.id),
+    ] {
+        for (list, rows) in [("tokens", "tokens"), ("actions", "actions")] {
+            app.get(format!("/oversight/mcp/{list}?holder={holder}"))
+                .header("accept", "application/json")
+                .acting_as(&olga)
+                .await
+                .assert_ok()
+                .assert_json_count_at(rows, 0)
+                .assert_json_path("query.holder", json!(holder));
+        }
+    }
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn the_log_takes_days_up_to_the_last_a_timestamp_holds(app: Application) -> laravel::Result<()> {
+    let olga = admin("Olga").await?;
+    let ada = User::named("Ada").await?;
+    logged(&ada, Source::Mcp, json!({})).await?;
+
+    for (days, found) in [
+        ("from=9999-12-30", 0),
+        ("from=9999-12-31", 0),
+        ("to=9999-12-30", 1),
+        ("to=9999-12-31", 1),
+        ("from=2000-01-01&to=9999-12-31", 1),
+    ] {
+        app.get(format!("/oversight/mcp/actions?{days}"))
+            .header("accept", "application/json")
+            .acting_as(&olga)
+            .await
+            .assert_ok()
+            .assert_json_count_at("actions", found);
+    }
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn the_log_for_an_applications_own_uses_takes_the_same_days(_app: Application) -> laravel::Result<()> {
+    let ada = User::named("Ada").await?;
+    logged(&ada, Source::Mcp, json!({})).await?;
+    let last = Date::constant(9999, 12, 31);
+
+    let from_last = ActionFilter {
+        from: Some(last),
+        ..ActionFilter::default()
+    };
+    let up_to_last = ActionFilter {
+        to: Some(last),
+        ..ActionFilter::default()
+    };
+
+    assert_eq!(actions::list(Visible::Everyone, &from_last).await?.total(), 0);
+    assert_eq!(actions::list(Visible::Everyone, &up_to_last).await?.total(), 1);
 
     Ok(())
 }

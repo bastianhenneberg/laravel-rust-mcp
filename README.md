@@ -179,6 +179,8 @@ import { McpUi } from '@/vendor/mcp/ui';
 
 `DataTable` takes `McpTableProps` from the same file: columns, rows, a label, the text for no rows, and with `query` and `pages` the server sorts, filters and pages the list. Its `filters` come as data, `McpTableFilter`, a choice among options or a day, so your table draws them with its own filter controls. The pages also need `react` 19 and `@inertiajs/react` 3.
 
+After a change the package flashes a toast, `flash.toast`, whose `message` is a key of its wording, such as `mcp.tokens.revoked`. A toast shows on whichever page the change leads to, so the wording of the toasts alone is in `@/vendor/mcp/toasts` (`toasts`, by language), small enough to load with every page; the rest of the wording comes with the pages. Look a toast's key up there when your translations have none.
+
 Besides the pages for the tokens, the log and the settings, `vendor/mcp/components/McpTokens` has `McpTokensSection`, a user's own tokens with a dialog for a new one and the new token shown once, and `McpTokenList` for an administrator's list. `vendor/mcp/components/McpActions` has `McpActionLog`, the log of what tokens did, and `McpActionsSection`, a user's own last entries. The package brings its wording in German and English (`vendor/mcp/i18n`); any text can be overridden under the same key in the translations your pages share.
 
 ## The endpoint
@@ -265,6 +267,35 @@ A holder appears in URLs and filters as `<kind>:<id>`, such as `user:5`.
 | `laravel mcp:ui` | Writes the pages into `resources/js` (with `ui`). |
 
 A token issued in the console reaches no more than its user may, like one issued on a page.
+
+## Without Inertia
+
+Leave the `ui` feature off: the endpoint and its tools don't need it, the routes of the settings and of looking after tokens answer JSON (see [The routes](#the-routes)), and the core's Rust functions serve pages of your own. A user's tokens, in a plain HTML view `resources/views/tokens/index.html`, and a new one shown once:
+
+```rust,ignore
+use laravel::auth::Auth;
+use laravel::prelude::*;
+use laravel::view::{View, data, view};
+use laravel_rust_mcp::{Expiry, NewToken, issue, tokens_of};
+
+pub async fn index(auth: Auth<User>) -> laravel::Result<View> {
+    let me = auth.user().await?.or_abort(401)?;
+    let tokens = tokens_of(&me).await?;
+
+    Ok(view("tokens.index", data! { tokens }))
+}
+
+pub async fn store(auth: Auth<User>) -> laravel::Result<View> {
+    let me = auth.user().await?.or_abort(401)?;
+    let new = NewToken { name: "Laptop".into(), expiry: Expiry::Quarter, read_only: true, areas: vec!["notes".into()] };
+    // The secret is in `plain` this once and never again.
+    let issued = issue(&me, new).await?;
+
+    Ok(view("tokens.created", data! { plain => issued.plain }))
+}
+```
+
+For everyone's tokens and the log, `oversight::tokens::list` and `oversight::actions::list` take the `Visible` your `McpAdministration` answers and a filter, as the pages do.
 
 ## Updating
 

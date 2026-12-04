@@ -55,7 +55,15 @@ impl Pages {
     }
 }
 
-/// The first moment of `day`, in UTC like every time the package keeps.
-pub(crate) fn start_of(day: Date) -> laravel::Result<Timestamp> {
-    Ok(day.at(0, 0, 0, 0).in_tz("UTC")?.timestamp())
+/// The first moment of `day`, in UTC like every time the package keeps; none for a day beyond the last moment a
+/// timestamp holds.
+pub(crate) fn start_of(day: Date) -> Option<Timestamp> {
+    let start = day.at(0, 0, 0, 0).in_tz("UTC").ok()?;
+
+    Some(start.timestamp())
+}
+
+/// The first moment after `day`; none when there is no later one.
+pub(crate) fn end_of(day: Date) -> Option<Timestamp> {
+    start_of(day.tomorrow().ok()?)
 }
