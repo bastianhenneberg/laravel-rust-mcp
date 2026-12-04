@@ -1,5 +1,5 @@
 import { Link } from '@inertiajs/react';
-import { type ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
 
 import { type MessageKey, useTranslation } from '../i18n';
 import { type McpTableColumn, type McpTableProps, useComponents } from '../ui';
@@ -26,6 +26,20 @@ const OUTCOMES: Record<Outcome, { name: MessageKey; variant: 'secondary' | 'outl
     denied: { name: 'mcp.actions.outcomes.denied', variant: 'destructive' },
     failed: { name: 'mcp.actions.outcomes.failed', variant: 'destructive' },
 };
+
+// A narrow screen breaks a tool's name after one of its words, not in the middle of one...
+function breakable(name: string) {
+    return name.split('_').map((word, index) => (
+        <Fragment key={index}>
+            {index > 0 && (
+                <>
+                    _<wbr />
+                </>
+            )}
+            {word}
+        </Fragment>
+    ));
+}
 
 /** The user's own last actions, for their profile. */
 export function McpActionsSection({ actions }: { actions: McpActionEntry[] }) {
@@ -91,7 +105,7 @@ export function McpActionLog({
 
                 return (
                     <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono break-all">{action.tool}</span>
+                        <span className="font-mono wrap-break-word">{breakable(action.tool)}</span>
                         <Badge variant={outcome.variant}>{t(outcome.name)}</Badge>
                     </div>
                 );

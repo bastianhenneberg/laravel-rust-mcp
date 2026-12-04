@@ -46,7 +46,8 @@ describe.each(['de', 'en'])('MCP actions (%s)', (locale) => {
         renderIn(<McpActionsSection actions={[done, denied]} />);
 
         expect(screen.getByRole('heading', { name: t('title') })).toBeTruthy();
-        expect(screen.getByText('users_update')).toBeTruthy();
+        // Whole, and on a narrow screen broken only after a word...
+        expect(screen.getByText('users_update').querySelector('wbr')).toBeTruthy();
         expect(screen.getByText(t('outcomes.done'))).toBeTruthy();
         expect(screen.getByText(t('outcomes.denied'))).toBeTruthy();
         expect(screen.getByRole('columnheader', { name: t('columns.token') })).toBeTruthy();
