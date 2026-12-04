@@ -102,13 +102,16 @@ as a parameter of type `T`, such as `Passwords<User>` to send a link.
 
 A tool that writes runs in a transaction together with its entry in `mcp_actions` (`McpAction`), and a call that
 fails is logged after the rollback. The entry keeps only the arguments the tool's schema declares, without
-secrets, after the OWASP Logging Cheat Sheet: in a field with `password`, `secret`, `token`, `authorization`,
-`credential`, `cookie` or `session` in its name, ending in `key` (`api_key`, `apikey`, `apiKey`), or with `key`,
-`code`, `codes`, `otp` or `pin` as one of its words (`recovery_codes`, `oneTimeCode`), whatever the case, every text
-and number becomes `[removed]`, nested ones included, while `true`, `false` and `null` stay, so
-a switch such as `password_reset` still shows. Long texts are shortened and anything above 4 KB is replaced by its
-size. Call `prune(before)` from a scheduled task to delete old
-entries.
+secrets, after Rails' `filter_parameters` and the OWASP Logging Cheat Sheet. A field is secret, whatever the case,
+when its name contains `passw`, `passphrase`, `secret`, `token`, `crypt`, `credential`, `authorization`, `bearer`,
+`cookie` or `certificate`; when one of its words is `pwd`, `apikey`, `otp`, `totp`, `pin`, `jwt`, `salt`, `ssn`,
+`cvv`, `cvc`, `sid`, `dsn` or `mnemonic`; when it ends in the word `key` or `code` (`api_key`, `privateKey`,
+`recovery_codes`), but not after a word such as `primary`, `sort`, `zip` or `status`; or when it names a session
+(`session`, `session_id`, but not `session_count`). Its texts and numbers become `[removed]`, nested ones included,
+while `true`, `false` and `null` stay, so a switch such as `password_reset` still shows. An application keeps more
+fields out with `McpServiceProvider::new(..).secret_fields(["iban", "card"])`, matched as parts of a name like Rails
+does. Long texts are shortened and anything above 4 KB is replaced by its size. Call `prune(before)` from a scheduled
+task to delete old entries.
 
 ## Tokens
 

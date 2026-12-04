@@ -13,7 +13,7 @@ use rmcp::model::{
 use serde_json::{Map, Value};
 
 use crate::area::{Areas, McpHolder};
-use crate::audit::{self, Outcome};
+use crate::audit::{self, Outcome, SecretFields};
 use crate::settings::{AreaState, McpSettings};
 use crate::token::{Client, McpToken};
 use crate::tool::{McpRequest, Tool, Tools};
@@ -50,6 +50,7 @@ pub(crate) async fn serve<U: McpHolder + 'static>(parts: Parts, request: Request
         settings,
         tools: Tools::clone(&*laravel::resolve::<Tools<U>>().await?),
         areas: Areas::clone(&*laravel::resolve::<Areas>().await?),
+        secrets: SecretFields::clone(&*laravel::resolve::<SecretFields>().await?),
         request: McpRequest::new(parts, token),
     };
 
@@ -61,6 +62,7 @@ struct Session<U: McpHolder + 'static> {
     settings: McpSettings,
     tools: Tools<U>,
     areas: Areas,
+    secrets: SecretFields,
     request: McpRequest,
 }
 
@@ -188,7 +190,7 @@ impl<U: McpHolder + 'static> Session<U> {
             return Ok(self.answer(tool.call(&self.user, arguments, &self.request).await).0);
         }
 
-        let logged = audit::loggable(&tool.input_schema(), &arguments);
+        let logged = audit::loggable(&tool.input_schema(), &arguments, &self.secrets);
         // The action and its entry in the log are written together, or neither is...
         let done = db::transaction(async |_| {
             let value = tool.call(&self.user, arguments.clone(), &self.request).await?;

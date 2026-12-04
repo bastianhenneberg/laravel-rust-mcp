@@ -82,25 +82,89 @@ pub async fn prune(before: Timestamp) -> laravel::Result<u64> {
         .await
 }
 
-/// Parts of a field's name that mark it as a secret wherever they appear, compared without regard to case, after the
-/// OWASP Logging Cheat Sheet's data to exclude: passwords, keys, tokens, credentials and session identifiers.
-const SECRETS: [&str; 7] = [
-    "password",
+/// Parts of a field's name that mark it as a secret wherever they appear, compared without regard to case. After
+/// Rails' `filter_parameters` and the OWASP Logging Cheat Sheet's data to exclude: passwords, keys, tokens,
+/// credentials and certificates.
+const SECRET_PARTS: [&str; 10] = [
+    "passw",
+    "passphrase",
     "secret",
     "token",
-    "authorization",
+    "crypt",
     "credential",
+    "authorization",
+    "bearer",
     "cookie",
-    "session",
+    "certificate",
 ];
 
-/// Words that mark a field as a secret only as a whole word of its name, as in `pin` or `recovery_codes`, so that
-/// `pinned` or `keyboard` stay readable.
-const SECRET_WORDS: [&str; 5] = ["key", "code", "codes", "otp", "pin"];
+/// Words that mark a field as a secret only as a whole word of its name, so that `pinned` or `assault` stay readable.
+const SECRET_WORDS: [&str; 13] = [
+    "pwd", "apikey", "otp", "totp", "pin", "jwt", "salt", "ssn", "cvv", "cvc", "sid", "dsn", "mnemonic",
+];
 
-/// The ending of a field's name that marks it as a secret too, with or without a separator, as in `api_key`, `apikey`
-/// or `apiKey`.
-const SECRET_ENDING: &str = "key";
+/// Last words that mark a field as a secret, as in `api_key`, `privateKey` or `recovery_codes`, unless the word before
+/// is one of [`NOT_SECRET_BEFORE`].
+const SECRET_LAST_WORDS: [&str; 4] = ["key", "keys", "code", "codes"];
+
+/// Words before a last word of [`SECRET_LAST_WORDS`] that name something nobody keeps secret, such as `primary_key`
+/// or `zip_code`.
+const NOT_SECRET_BEFORE: [&str; 17] = [
+    "primary",
+    "foreign",
+    "sort",
+    "cache",
+    "idempotency",
+    "partition",
+    "zip",
+    "postal",
+    "country",
+    "status",
+    "error",
+    "language",
+    "currency",
+    "area",
+    "response",
+    "exit",
+    "color",
+];
+
+/// Names of fields an application keeps out of the MCP log besides the ones every application does, matched as parts
+/// of a field's name without regard to case, as Rails' `filter_parameters`: given to
+/// [`McpServiceProvider::secret_fields`](crate::McpServiceProvider::secret_fields).
+#[derive(Clone, Debug, Default)]
+pub struct SecretFields(Vec<String>);
+
+impl SecretFields {
+    pub(crate) fn new(names: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        Self(names.into_iter().map(|name| name.into().to_lowercase()).collect())
+    }
+
+    fn hide(&self, name: &str) -> bool {
+        let lower = name.to_lowercase();
+        if SECRET_PARTS.iter().any(|part| lower.contains(part)) || self.0.iter().any(|part| lower.contains(part)) {
+            return true;
+        }
+
+        let words: Vec<String> = words(name).collect();
+        if words.iter().any(|word| SECRET_WORDS.contains(&word.as_str())) {
+            return true;
+        }
+        // A session is secret by its id, as `session` or `session_id`, while `session_count` only counts them...
+        let (last, before) = match words.as_slice() {
+            [.., before, last] => (last.as_str(), Some(before.as_str())),
+            [last] => (last.as_str(), None),
+            [] => return false,
+        };
+        match (before, last) {
+            (_, "session") | (Some("session"), "id" | "key") => true,
+            (before, last) if SECRET_LAST_WORDS.contains(&last) => {
+                !before.is_some_and(|before| NOT_SECRET_BEFORE.contains(&before))
+            }
+            _ => false,
+        }
+    }
+}
 
 /// The longest text kept as it is, in characters.
 const LONGEST_TEXT: usize = 200;
@@ -112,14 +176,14 @@ const LARGEST_ENTRY: usize = 4 * 1024;
 /// read as if it had been used, such as an email address a tool never changes. Secrets are removed, long texts
 /// shortened, and anything still larger than [`LARGEST_ENTRY`] is replaced by a note of its size, so a client
 /// can't fill the log.
-pub(crate) fn loggable(schema: &Value, arguments: &Value) -> Value {
+pub(crate) fn loggable(schema: &Value, arguments: &Value, secrets: &SecretFields) -> Value {
     let declared = schema.get("properties").and_then(Value::as_object);
     let kept: serde_json::Map<String, Value> = arguments
         .as_object()
         .into_iter()
         .flatten()
         .filter(|(name, _)| declared.is_some_and(|declared| declared.contains_key(*name)))
-        .map(|(name, value)| (name.clone(), shortened(value, is_secret(name))))
+        .map(|(name, value)| (name.clone(), shortened(value, secrets.hide(name), secrets)))
         .collect();
     let kept = Value::Object(kept);
 
@@ -129,14 +193,6 @@ pub(crate) fn loggable(schema: &Value, arguments: &Value) -> Value {
     }
 
     kept
-}
-
-fn is_secret(name: &str) -> bool {
-    let lower = name.to_lowercase();
-
-    SECRETS.iter().any(|secret| lower.contains(secret))
-        || lower.ends_with(SECRET_ENDING)
-        || words(name).any(|word| SECRET_WORDS.contains(&word.as_str()))
 }
 
 /// The words of a field's name, in lower case: split at anything but letters and digits, and where a capital follows
@@ -162,16 +218,21 @@ fn words(name: &str) -> impl Iterator<Item = String> {
 
 // Within a secret, only `true`, `false` and `null` stay: a switch such as `password_reset` is never secret itself, and
 // the log should still tell whether it went on or off...
-fn shortened(value: &Value, secret: bool) -> Value {
+fn shortened(value: &Value, secret: bool, secrets: &SecretFields) -> Value {
     match value {
         Value::String(_) | Value::Number(_) if secret => Value::String("[removed]".to_owned()),
         Value::Object(fields) => Value::Object(
             fields
                 .iter()
-                .map(|(name, value)| (without_nul(name), shortened(value, secret || is_secret(name))))
+                .map(|(name, value)| {
+                    (
+                        without_nul(name),
+                        shortened(value, secret || secrets.hide(name), secrets),
+                    )
+                })
                 .collect(),
         ),
-        Value::Array(items) => Value::Array(items.iter().map(|item| shortened(item, secret)).collect()),
+        Value::Array(items) => Value::Array(items.iter().map(|item| shortened(item, secret, secrets)).collect()),
         Value::String(text) if text.chars().count() > LONGEST_TEXT => {
             let kept: String = text.chars().take(LONGEST_TEXT).collect();
             let more = text.chars().count() - LONGEST_TEXT;
@@ -191,20 +252,28 @@ fn without_nul(text: &str) -> String {
 mod tests {
     use serde_json::json;
 
-    use super::loggable;
+    use super::{SecretFields, loggable};
 
     #[test]
     fn long_texts_are_shortened_and_a_large_entry_becomes_its_size() {
         let schema = json!({ "properties": { "body": {}, "tags": {} } });
 
-        let logged = loggable(&schema, &json!({ "body": "x".repeat(250), "tags": ["a"] }));
+        let logged = loggable(
+            &schema,
+            &json!({ "body": "x".repeat(250), "tags": ["a"] }),
+            &SecretFields::default(),
+        );
         assert_eq!(
             logged,
             json!({ "body": format!("{}… [50 more characters]", "x".repeat(200)), "tags": ["a"] })
         );
 
         let tags: Vec<String> = (0..500).map(|tag| format!("tag {tag}")).collect();
-        let logged = loggable(&schema, &json!({ "body": "Milk", "tags": tags }));
+        let logged = loggable(
+            &schema,
+            &json!({ "body": "Milk", "tags": tags }),
+            &SecretFields::default(),
+        );
         assert_eq!(
             logged.as_object().map(|entry| entry.contains_key("[too large]")),
             Some(true)
@@ -216,7 +285,8 @@ mod tests {
         let schema = json!({ "properties": {
             "password": {}, "API_KEY": {}, "password_reset": {}, "keyboard": {}, "login": {}, "user": {},
             "apikey": {}, "oneTimeCode": {}, "otp": {}, "pin": {}, "pinned": {}, "credentials": {}, "cookie": {},
-            "session_id": {}, "country": {},
+            "session_id": {}, "country": {}, "passwd": {}, "pwd": {}, "passphrase": {}, "bearer": {}, "jwt": {},
+            "cvv": {}, "ssn": {}, "session": {},
         } });
 
         let logged = loggable(
@@ -237,7 +307,16 @@ mod tests {
                 "cookie": "laravel_session=abc",
                 "session_id": "abc",
                 "country": "DE",
+                "passwd": "a",
+                "pwd": "b",
+                "passphrase": "c",
+                "bearer": "d",
+                "jwt": "e",
+                "cvv": 123,
+                "ssn": "f",
+                "session": "g",
             }),
+            &SecretFields::default(),
         );
 
         assert_eq!(
@@ -258,7 +337,56 @@ mod tests {
                 "cookie": "[removed]",
                 "session_id": "[removed]",
                 "country": "DE",
+                "passwd": "[removed]",
+                "pwd": "[removed]",
+                "passphrase": "[removed]",
+                "bearer": "[removed]",
+                "jwt": "[removed]",
+                "cvv": "[removed]",
+                "ssn": "[removed]",
+                "session": "[removed]",
             })
+        );
+    }
+
+    #[test]
+    fn names_that_only_look_like_a_secret_stay_readable() {
+        let names = [
+            "session_count",
+            "zip_code",
+            "postal_code",
+            "countryCode",
+            "status_code",
+            "primary_key",
+            "sortKey",
+            "cache_key",
+            "key_id",
+            "monkey",
+            "hotkey",
+            "keywords",
+            "spinner",
+        ];
+        let schema = json!({ "properties": names.iter().map(|name| ((*name).to_owned(), json!({}))).collect::<serde_json::Map<_, _>>() });
+        let arguments: serde_json::Map<_, _> = names.iter().map(|name| ((*name).to_owned(), json!("kept"))).collect();
+        let arguments = serde_json::Value::Object(arguments);
+
+        assert_eq!(loggable(&schema, &arguments, &SecretFields::default()), arguments);
+    }
+
+    #[test]
+    fn an_application_keeps_its_own_secrets_out_too() {
+        let schema = json!({ "properties": { "IBAN": {}, "card_number": {}, "name": {} } });
+        let secrets = SecretFields::new(["iban", "card"]);
+
+        let logged = loggable(
+            &schema,
+            &json!({ "IBAN": "DE02 1203 0000 0000 2020 51", "card_number": 4_111, "name": "Ada" }),
+            &secrets,
+        );
+
+        assert_eq!(
+            logged,
+            json!({ "IBAN": "[removed]", "card_number": "[removed]", "name": "Ada" })
         );
     }
 
@@ -266,7 +394,11 @@ mod tests {
     fn a_nul_is_kept_as_the_replacement_character() {
         let schema = json!({ "properties": { "name": {}, "fields": {} } });
 
-        let logged = loggable(&schema, &json!({ "name": "a\u{0}b", "fields": { "x\u{0}": "y\u{0}" } }));
+        let logged = loggable(
+            &schema,
+            &json!({ "name": "a\u{0}b", "fields": { "x\u{0}": "y\u{0}" } }),
+            &SecretFields::default(),
+        );
         assert_eq!(
             logged,
             json!({ "name": "a\u{fffd}b", "fields": { "x\u{fffd}": "y\u{fffd}" } })

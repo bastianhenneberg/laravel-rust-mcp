@@ -27,7 +27,7 @@ use laravel::http::middleware::LimitBody;
 use laravel::prelude::*;
 
 pub use area::{Area, Areas, McpHolder, OfferedArea, USER};
-pub use audit::{McpAction, Outcome, prune};
+pub use audit::{McpAction, Outcome, SecretFields, prune};
 pub use settings::{AreaState, McpSettings};
 pub use token::{
     AREA_CLOSED, AREAS_REQUIRED, CONNECTED_WITHIN_MINUTES, Expiry, Issued, ListedToken, McpToken, NewToken, has_tokens,
@@ -40,6 +40,7 @@ pub use tool::{ARGUMENTS_UNREADABLE, Called, McpRequest, Tool, Tools, arguments}
 pub struct McpServiceProvider<U: McpHolder + 'static> {
     areas: Areas,
     tools: Tools<U>,
+    secrets: SecretFields,
     user: PhantomData<fn() -> U>,
 }
 
@@ -51,8 +52,18 @@ impl<U: McpHolder + 'static> McpServiceProvider<U> {
         Self {
             areas: Areas::new(areas),
             tools: Tools::new(tools),
+            secrets: SecretFields::default(),
             user: PhantomData,
         }
+    }
+
+    /// Keeps fields whose name contains one of `names`, without regard to case, out of the MCP log, besides the
+    /// passwords, keys, tokens and the like every application's log leaves out: such as `iban` for an application
+    /// that keeps bank details.
+    #[must_use]
+    pub fn secret_fields(mut self, names: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.secrets = SecretFields::new(names);
+        self
     }
 }
 
@@ -61,6 +72,7 @@ impl<U: McpHolder + 'static> std::fmt::Debug for McpServiceProvider<U> {
         f.debug_struct("McpServiceProvider")
             .field("areas", &self.areas)
             .field("tools", &self.tools)
+            .field("secrets", &self.secrets)
             .finish()
     }
 }
@@ -70,6 +82,7 @@ impl<U: McpHolder + 'static> ServiceProvider for McpServiceProvider<U> {
         app.migrations().add(laravel::db::migrations!("database/migrations"));
         app.instance(self.areas.clone());
         app.instance(self.tools.clone());
+        app.instance(self.secrets.clone());
     }
 }
 
