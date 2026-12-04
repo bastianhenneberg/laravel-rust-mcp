@@ -118,6 +118,8 @@ first that whoever asks is the user, such as with their password. `tokens_of(&us
 
 `laravel-rust-mcp/components/McpTokens` has `McpTokensSection`, the user's own tokens with a dialog for a new one
 and the new token shown once, with a command that connects a client when the page flashes one, and `McpTokenList`
-for an administrator's page. They are drawn with your application's components, which you hand in with `McpUi`
-from `laravel-rust-mcp/ui`. The package brings its wording in German and English (`laravel-rust-mcp/i18n`); any
+for an administrator's page. `laravel-rust-mcp/components/McpActions` has `McpActionLog`, the log of what tokens did,
+and `McpActionsSection`, a user's own last entries. They are drawn with your application's components, which you
+hand in with `McpUi` from `laravel-rust-mcp/ui`, among them the `DataTable` all of your lists use: given `query`
+and `pages`, the server sorts, filters and pages a list, otherwise it is a plain one. The package brings its wording in German and English (`laravel-rust-mcp/i18n`); any
 text can be overridden under the same key in the translations your pages share.

@@ -1,0 +1,71 @@
+import { usePage } from '@inertiajs/react';
+import { render, screen } from '@testing-library/react';
+import { type ReactElement } from 'react';
+import { describe, expect, it, vi } from 'vite-plus/test';
+
+import { type McpActionEntry, McpActionLog, McpActionsSection } from '../../components/McpActions';
+import { type MessageKey, messages } from '../../i18n';
+import { Ui } from '../ui';
+
+const done: McpActionEntry = {
+    id: 1,
+    created_at: '2026-12-04T09:30:00Z',
+    holder: 'Ada Lovelace',
+    holder_href: '/administration/users/2/edit',
+    token: 'Laptop',
+    tool: 'users_update',
+    arguments: { name: 'Nora', password: '[removed]' },
+    outcome: 'done',
+};
+const denied: McpActionEntry = {
+    ...done,
+    id: 2,
+    holder: 'Gone Account',
+    holder_href: null,
+    tool: 'roles_create',
+    arguments: {},
+    outcome: 'denied',
+};
+
+describe.each(['de', 'en'])('MCP actions (%s)', (locale) => {
+    const t = (key: string, replace: Record<string, string> = {}) =>
+        Object.entries(replace).reduce(
+            (text, [name, value]) => text.replaceAll(`:${name}`, value),
+            messages[locale][`mcp.actions.${key}` as MessageKey],
+        );
+
+    function renderIn(element: ReactElement) {
+        vi.mocked(usePage).mockReturnValue({
+            props: { locale, errors: {}, translations: {} },
+            flash: {},
+        } as unknown as ReturnType<typeof usePage>);
+        render(element, { wrapper: Ui });
+    }
+
+    it('lists the own actions on the profile with their outcome, token and what was given', () => {
+        renderIn(<McpActionsSection actions={[done, denied]} />);
+
+        expect(screen.getByRole('heading', { name: t('title') })).toBeTruthy();
+        expect(screen.getByText('users_update')).toBeTruthy();
+        expect(screen.getByText(t('outcomes.done'))).toBeTruthy();
+        expect(screen.getByText(t('outcomes.denied'))).toBeTruthy();
+        expect(screen.getByRole('columnheader', { name: t('columns.token') })).toBeTruthy();
+        expect(screen.getAllByText('Laptop').length).toBe(2);
+        expect(screen.getByText('name: "Nora", password: "[removed]"')).toBeTruthy();
+        expect(screen.queryByText(/Ada Lovelace/)).toBeNull();
+    });
+
+    it('names whose token it was among everyone’s, linking those still there', () => {
+        renderIn(<McpActionLog actions={[done, denied]} holders />);
+
+        expect(screen.getByRole('link', { name: 'Ada Lovelace' }).getAttribute('href')).toBe(done.holder_href);
+        expect(screen.getByText(/Gone Account/)).toBeTruthy();
+        expect(screen.queryByRole('link', { name: 'Gone Account' })).toBeNull();
+    });
+
+    it('says when there is nothing yet', () => {
+        renderIn(<McpActionLog actions={[]} />);
+
+        expect(screen.getByText(t('empty'))).toBeTruthy();
+    });
+});

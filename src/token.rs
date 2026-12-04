@@ -20,6 +20,13 @@ pub const AREAS_REQUIRED: &str = "Choose at least one area.";
 /// application doesn't declare. Translate it by this text.
 pub const AREA_CLOSED: &str = "You have no access to this area.";
 
+/// How recently a token must have been used to count as connected. MCP over HTTP keeps no connection open, so
+/// "connected" means a client used it this recently.
+pub const CONNECTED_WITHIN_MINUTES: i64 = 10;
+
+/// The longest client name kept, in characters.
+const LONGEST_CLIENT: usize = 255;
+
 /// A personal token for MCP clients, acting as its user within `areas`, and only reading when `read_only`.
 ///
 /// Only a SHA-256 hash of its secret is kept: the secret is random and long, so a slow hash would only slow down
@@ -44,6 +51,8 @@ pub struct McpToken {
     pub expires_at: Option<Timestamp>,
     /// When a client last used it.
     pub last_used_at: Option<Timestamp>,
+    /// The client that last used it, such as `claude-code 2.1.0`, as it introduced itself.
+    pub last_client: Option<String>,
     /// When it was made.
     pub created_at: Timestamp,
     /// When it last changed.
@@ -64,7 +73,7 @@ impl McpToken {
         Ok(McpToken::query()
             .find(id)
             .await?
-            .filter(|token| token.has_secret(secret) && !token.expires_at.is_some_and(|at| at.is_past())))
+            .filter(|token| token.has_secret(secret) && !token.is_expired()))
     }
 
     /// Whether `holder` holds the token.
@@ -79,21 +88,48 @@ impl McpToken {
         self.areas.0.iter().any(|name| name == area.name)
     }
 
-    /// Notes that a client used the token, at most once a minute so that reading doesn't write on every request.
-    pub(crate) async fn mark_used(&self) -> laravel::Result<()> {
+    /// Whether it no longer works because its time ran out.
+    #[must_use]
+    pub fn is_expired(&self) -> bool {
+        self.expires_at.is_some_and(|at| at.is_past())
+    }
+
+    /// Whether a client used it within the last [`CONNECTED_WITHIN_MINUTES`] and it still works.
+    #[must_use]
+    pub fn is_connected(&self) -> bool {
+        let since = laravel::now().minus(CONNECTED_WITHIN_MINUTES.minutes()).timestamp();
+
+        !self.is_expired() && self.last_used_at.is_some_and(|used| used >= since)
+    }
+
+    /// Notes that a client used the token, at most once a minute so that reading doesn't write on every request,
+    /// and which client: one that introduced itself is noted right away when it is a new one.
+    pub(crate) async fn mark_used(&self, client: Client<'_>) -> laravel::Result<()> {
         let now = laravel::now();
         let recently = now.minus(1.minutes()).timestamp();
-        if self.last_used_at.is_some_and(|used| used >= recently) {
+        let client = match client {
+            Client::Introduced(name) => Some(shortened(&name)).filter(|name| !name.is_empty()),
+            // A browser-like name is only a guess, so it never replaces one the client gave itself...
+            Client::Agent(agent) if self.last_client.is_none() => {
+                Some(shortened(agent)).filter(|name| !name.is_empty())
+            }
+            Client::Agent(_) | Client::Unknown => None,
+        };
+        let new_client = client.as_ref().filter(|&name| self.last_client.as_ref() != Some(name));
+        if new_client.is_none() && self.last_used_at.is_some_and(|used| used >= recently) {
             return Ok(());
         }
 
+        let mut update = McpToken::query().filter(McpToken::id.eq(self.id));
         // Another request may have noted it since this one read the token...
-        McpToken::query()
-            .filter(McpToken::id.eq(self.id))
-            .filter(McpToken::last_used_at.is_null() | McpToken::last_used_at.lt(recently))
-            .update()
-            .last_used_at(now.timestamp())
-            .await?;
+        if new_client.is_none() {
+            update = update.filter(McpToken::last_used_at.is_null() | McpToken::last_used_at.lt(recently));
+        }
+        let update = update.update().last_used_at(now.timestamp());
+        match client {
+            Some(client) => update.last_client(client).await?,
+            None => update.await?,
+        };
 
         Ok(())
     }
@@ -104,6 +140,27 @@ impl McpToken {
         // How long the answer takes doesn't tell how much of a guess was right...
         self.secret_hash.as_bytes().ct_eq(sha256(secret).as_bytes()).into()
     }
+}
+
+/// Who is using a token, as far as the request tells.
+#[derive(Clone, Debug)]
+pub(crate) enum Client<'a> {
+    /// Its name and version, as it introduced itself to the protocol.
+    Introduced(String),
+    /// Its `User-Agent`.
+    Agent(&'a str),
+    /// Nothing tells.
+    Unknown,
+}
+
+/// A client's name as kept: no control characters, at most [`LONGEST_CLIENT`] characters.
+fn shortened(name: &str) -> String {
+    name.chars()
+        .filter(|character| !character.is_control())
+        .take(LONGEST_CLIENT)
+        .collect::<String>()
+        .trim()
+        .to_owned()
 }
 
 /// How long a new token works.
@@ -248,14 +305,19 @@ pub async fn revoke_all_of(kind: &str, ids: &[i64]) -> laravel::Result<u64> {
 /// A token as a page lists it, with the URL that revokes it.
 #[derive(Debug, Serialize)]
 pub struct ListedToken {
+    id: i64,
     name: String,
     areas: Vec<ListedArea>,
     read_only: bool,
     created_at: Timestamp,
     last_used_at: Option<Timestamp>,
+    last_client: Option<String>,
+    connected: bool,
     expires_at: Option<Timestamp>,
     expired: bool,
-    revoke: String,
+    revoke: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    holder: Option<ListedHolder>,
 }
 
 #[derive(Debug, Serialize)]
@@ -264,12 +326,20 @@ struct ListedArea {
     label: &'static str,
 }
 
+#[derive(Debug, Serialize)]
+struct ListedHolder {
+    name: String,
+    href: Option<String>,
+}
+
 impl ListedToken {
     /// `token` for a list, among the `areas` the application declares; one it no longer declares is left out.
     #[must_use]
     pub fn new(token: McpToken, areas: &Areas, revoke: String) -> Self {
         Self {
-            expired: token.expires_at.is_some_and(|at| at.is_past()),
+            id: token.id,
+            expired: token.is_expired(),
+            connected: token.is_connected(),
             areas: token
                 .areas
                 .0
@@ -284,9 +354,26 @@ impl ListedToken {
             read_only: token.read_only,
             created_at: token.created_at,
             last_used_at: token.last_used_at,
+            last_client: token.last_client,
             expires_at: token.expires_at,
-            revoke,
+            revoke: Some(revoke),
+            holder: None,
         }
+    }
+
+    /// As listed among the tokens of everyone: with whose it is, under `name`, and where to see them, if anywhere.
+    #[must_use]
+    pub fn held_by(self, name: String, href: Option<String>) -> Self {
+        Self {
+            holder: Some(ListedHolder { name, href }),
+            ..self
+        }
+    }
+
+    /// Without the URL that revokes it, for whoever may only look.
+    #[must_use]
+    pub fn locked(self) -> Self {
+        Self { revoke: None, ..self }
     }
 }
 

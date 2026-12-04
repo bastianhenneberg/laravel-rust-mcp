@@ -1,8 +1,9 @@
-import { router, useForm, usePage } from '@inertiajs/react';
-import { useState } from 'react';
+import { Link, router, useForm, usePage } from '@inertiajs/react';
+import { type ReactNode, useState } from 'react';
 
 import { type MessageKey, useTranslation } from '../i18n';
-import { useComponents } from '../ui';
+import { type McpActionEntry } from './McpActions';
+import { type McpTableColumn, type McpTableProps, useComponents } from '../ui';
 
 type Expiry = 'month' | 'quarter' | 'year' | 'never';
 
@@ -17,19 +18,29 @@ export interface Area {
 
 /** A token as `ListedToken` lists it. */
 export interface McpToken {
+    id: number;
     name: string;
     areas: Pick<Area, 'name' | 'label'>[];
     read_only: boolean;
     created_at: string;
     last_used_at: string | null;
+    /** The client that used it last, as it introduced itself. */
+    last_client: string | null;
+    /** Used within the last ten minutes. */
+    connected: boolean;
     expires_at: string | null;
     expired: boolean;
-    revoke: string;
+    /** Where to revoke it; none for whoever may only look. */
+    revoke: string | null;
+    /** Whose it is, among everyone's tokens, and where to see them. */
+    holder?: { name: string; href: string | null };
 }
 
 /** What the page that lets users make tokens hands to `McpTokensSection`. */
 export interface McpSection {
     tokens: McpToken[];
+    /** What the user's tokens did last, newest first. */
+    actions: McpActionEntry[];
     /** The areas the user may give a token. */
     areas: Area[];
     expiries: Expiry[];
@@ -100,58 +111,143 @@ export function McpTokensSection({ mcp }: { mcp: McpSection }) {
     );
 }
 
-/** Tokens with what they reach, each revoked after asking. */
-export function McpTokenList({ tokens }: { tokens: McpToken[] }) {
-    const { Badge, Button, ConfirmDialog } = useComponents();
+/**
+ * Tokens as a list: the user's own, an account's on its page, or everyone's on the administration's page, where
+ * `query`, `pages` and `filters` let the server sort, filter and page them.
+ */
+export function McpTokenList({
+    tokens,
+    query,
+    pages,
+    filters,
+    actions,
+}: {
+    tokens: McpToken[];
+    query?: McpTableProps<McpToken>['query'];
+    pages?: McpTableProps<McpToken>['pages'];
+    filters?: ReactNode;
+    actions?: ReactNode;
+}) {
+    const { Badge, Button, ConfirmDialog, DataTable } = useComponents();
     const { t, label, locale } = useTranslation();
     const [revoking, setRevoking] = useState<McpToken | null>(null);
     const [processing, setProcessing] = useState(false);
     const date = (at: string) => new Date(at).toLocaleDateString(locale);
+    const ago = (at: string) =>
+        new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }).format(
+            Math.min(0, Math.round((new Date(at).getTime() - Date.now()) / 60_000)),
+            'minute',
+        );
 
-    if (tokens.length === 0) {
-        return <p className="text-sm text-muted-foreground">{t('mcp.tokens.empty')}</p>;
-    }
+    const columns: McpTableColumn<McpToken>[] = [
+        ...(tokens.some((token) => token.holder)
+            ? [
+                  {
+                      id: 'holder',
+                      header: t('mcp.tokens.columns.holder'),
+                      cell: ({ holder }: McpToken) =>
+                          holder?.href ? (
+                              <Link href={holder.href} className="underline underline-offset-4">
+                                  {holder.name}
+                              </Link>
+                          ) : (
+                              holder?.name
+                          ),
+                  },
+              ]
+            : []),
+        {
+            id: 'name',
+            header: t('mcp.tokens.columns.name'),
+            sortable: true,
+            cell: (token) => (
+                <div className="flex min-w-40 flex-wrap items-center gap-2">
+                    <span className="font-medium break-all">{token.name}</span>
+                    {token.connected && token.last_used_at && (
+                        <Badge variant="secondary">{t('mcp.tokens.connected', { ago: ago(token.last_used_at) })}</Badge>
+                    )}
+                    {token.expired && <Badge variant="destructive">{t('mcp.tokens.expired')}</Badge>}
+                    {token.read_only && <Badge variant="secondary">{t('mcp.tokens.read_only')}</Badge>}
+                </div>
+            ),
+        },
+        {
+            id: 'areas',
+            header: t('mcp.tokens.areas'),
+            showFrom: 'md',
+            cell: (token) => (
+                <div className="flex flex-wrap gap-1.5">
+                    {token.areas.map((area) => (
+                        <Badge key={area.name} variant="outline">
+                            {label(area.label)}
+                        </Badge>
+                    ))}
+                </div>
+            ),
+        },
+        {
+            id: 'last_used',
+            header: t('mcp.tokens.columns.last_used'),
+            sortable: 'desc-first',
+            showFrom: 'sm',
+            cell: (token) => (
+                <div className="grid gap-0.5">
+                    <span>{token.last_used_at ? date(token.last_used_at) : t('mcp.tokens.never_used')}</span>
+                    {token.last_client && (
+                        <span className="text-muted-foreground">
+                            {t('mcp.tokens.last_client', { client: token.last_client })}
+                        </span>
+                    )}
+                </div>
+            ),
+        },
+        {
+            id: 'created',
+            header: t('mcp.tokens.columns.created'),
+            sortable: 'desc-first',
+            showFrom: 'lg',
+            cell: (token) => date(token.created_at),
+        },
+        {
+            id: 'expires',
+            header: t('mcp.tokens.columns.expires'),
+            showFrom: 'lg',
+            cell: (token) => (token.expires_at ? date(token.expires_at) : t('mcp.tokens.never_expires')),
+        },
+        {
+            id: 'revoke',
+            header: t('mcp.tokens.columns.revoke'),
+            hideable: false,
+            className: 'text-right',
+            cell: (token) =>
+                token.revoke && (
+                    <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        aria-label={t('mcp.tokens.revoke_label', { name: token.name })}
+                        onClick={() => setRevoking(token)}
+                    >
+                        {t('mcp.tokens.revoke')}
+                    </Button>
+                ),
+        },
+    ];
 
     return (
         <>
-            <ul className="divide-y rounded-md border">
-                {tokens.map((token) => (
-                    <li key={token.revoke} className="flex flex-wrap items-center justify-between gap-3 p-4">
-                        <div className="grid min-w-0 gap-2">
-                            <div className="flex flex-wrap items-center gap-2">
-                                <span className="font-medium break-all">{token.name}</span>
-                                {token.expired && <Badge variant="destructive">{t('mcp.tokens.expired')}</Badge>}
-                                {token.read_only && <Badge variant="secondary">{t('mcp.tokens.read_only')}</Badge>}
-                                {token.areas.map((area) => (
-                                    <Badge key={area.name} variant="outline">
-                                        {label(area.label)}
-                                    </Badge>
-                                ))}
-                            </div>
-                            <p className="text-sm text-muted-foreground">
-                                {[
-                                    t('mcp.tokens.created_at', { date: date(token.created_at) }),
-                                    token.last_used_at
-                                        ? t('mcp.tokens.last_used', { date: date(token.last_used_at) })
-                                        : t('mcp.tokens.never_used'),
-                                    token.expires_at
-                                        ? t('mcp.tokens.expires', { date: date(token.expires_at) })
-                                        : t('mcp.tokens.never_expires'),
-                                ].join(' · ')}
-                            </p>
-                        </div>
-                        <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            aria-label={t('mcp.tokens.revoke_label', { name: token.name })}
-                            onClick={() => setRevoking(token)}
-                        >
-                            {t('mcp.tokens.revoke')}
-                        </Button>
-                    </li>
-                ))}
-            </ul>
+            <DataTable
+                id="mcp-tokens"
+                label={t('mcp.tokens.title')}
+                columns={columns}
+                rows={tokens}
+                rowKey={(token) => token.id}
+                empty={t('mcp.tokens.empty')}
+                query={query}
+                pages={pages}
+                filters={filters}
+                actions={actions}
+            />
             <ConfirmDialog
                 open={revoking !== null}
                 title={t('mcp.tokens.revoke_title', { name: revoking?.name ?? '' })}
@@ -163,7 +259,7 @@ export function McpTokenList({ tokens }: { tokens: McpToken[] }) {
                 processing={processing}
                 onCancel={() => setRevoking(null)}
                 onConfirm={() =>
-                    revoking &&
+                    revoking?.revoke &&
                     router.delete(revoking.revoke, {
                         preserveScroll: true,
                         onStart: () => setProcessing(true),

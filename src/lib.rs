@@ -30,8 +30,8 @@ pub use area::{Area, Areas, McpHolder, OfferedArea, USER};
 pub use audit::{McpAction, Outcome, prune};
 pub use settings::{AreaState, McpSettings};
 pub use token::{
-    AREA_CLOSED, AREAS_REQUIRED, Expiry, Issued, ListedToken, McpToken, NewToken, has_tokens, issue, revoke_all_of,
-    tokens_of,
+    AREA_CLOSED, AREAS_REQUIRED, CONNECTED_WITHIN_MINUTES, Expiry, Issued, ListedToken, McpToken, NewToken, has_tokens,
+    issue, revoke_all_of, tokens_of,
 };
 pub use tool::{ARGUMENTS_UNREADABLE, Called, McpRequest, Tool, Tools, arguments};
 

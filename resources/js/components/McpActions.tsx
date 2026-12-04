@@ -1,0 +1,133 @@
+import { Link } from '@inertiajs/react';
+import { type ReactNode } from 'react';
+
+import { type MessageKey, useTranslation } from '../i18n';
+import { type McpTableColumn, type McpTableProps, useComponents } from '../ui';
+
+type Outcome = 'done' | 'invalid' | 'denied' | 'failed';
+
+/** An entry of the log: a call of a tool that writes, refused ones included. */
+export interface McpActionEntry {
+    id: number;
+    created_at: string;
+    /** Whose token it was, by the name they had then. */
+    holder: string;
+    /** Where to see them, while they are still there and whoever looks may. */
+    holder_href: string | null;
+    token: string;
+    tool: string;
+    arguments: Record<string, unknown>;
+    outcome: Outcome;
+}
+
+const OUTCOMES: Record<Outcome, { name: MessageKey; variant: 'secondary' | 'outline' | 'destructive' }> = {
+    done: { name: 'mcp.actions.outcomes.done', variant: 'secondary' },
+    invalid: { name: 'mcp.actions.outcomes.invalid', variant: 'outline' },
+    denied: { name: 'mcp.actions.outcomes.denied', variant: 'destructive' },
+    failed: { name: 'mcp.actions.outcomes.failed', variant: 'destructive' },
+};
+
+/** The user's own last actions, for their profile. */
+export function McpActionsSection({ actions }: { actions: McpActionEntry[] }) {
+    const { FormSection } = useComponents();
+    const { t } = useTranslation();
+
+    return (
+        <FormSection id="mcp-actions" title={t('mcp.actions.title')} description={t('mcp.actions.description')}>
+            <McpActionLog actions={actions} />
+        </FormSection>
+    );
+}
+
+/**
+ * Entries of the log, newest first; with `holders`, whose token each was. On the administration's page `query`,
+ * `pages` and `filters` let the server sort, filter and page them.
+ */
+export function McpActionLog({
+    actions,
+    holders = false,
+    query,
+    pages,
+    filters,
+}: {
+    actions: McpActionEntry[];
+    holders?: boolean;
+    query?: McpTableProps<McpActionEntry>['query'];
+    pages?: McpTableProps<McpActionEntry>['pages'];
+    filters?: ReactNode;
+}) {
+    const { Badge, DataTable } = useComponents();
+    const { t, locale } = useTranslation();
+    const when = (at: string) => new Date(at).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' });
+
+    const columns: McpTableColumn<McpActionEntry>[] = [
+        {
+            id: 'created',
+            header: t('mcp.actions.columns.created'),
+            sortable: 'desc-first',
+            cell: (action) => <time dateTime={action.created_at}>{when(action.created_at)}</time>,
+        },
+        ...(holders
+            ? [
+                  {
+                      id: 'holder',
+                      header: t('mcp.actions.columns.holder'),
+                      cell: (action: McpActionEntry) =>
+                          action.holder_href ? (
+                              <Link href={action.holder_href} className="underline underline-offset-4">
+                                  {action.holder}
+                              </Link>
+                          ) : (
+                              action.holder
+                          ),
+                  },
+              ]
+            : []),
+        {
+            id: 'tool',
+            header: t('mcp.actions.columns.tool'),
+            cell: (action) => {
+                const outcome = OUTCOMES[action.outcome];
+
+                return (
+                    <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono break-all">{action.tool}</span>
+                        <Badge variant={outcome.variant}>{t(outcome.name)}</Badge>
+                    </div>
+                );
+            },
+        },
+        {
+            id: 'token',
+            header: t('mcp.actions.columns.token'),
+            showFrom: 'md',
+            cell: (action) => action.token,
+        },
+        {
+            id: 'arguments',
+            header: t('mcp.actions.columns.arguments'),
+            showFrom: 'lg',
+            cell: (action) => (
+                <span className="font-mono text-xs break-all text-muted-foreground">
+                    {Object.entries(action.arguments)
+                        .map(([name, value]) => `${name}: ${JSON.stringify(value)}`)
+                        .join(', ')}
+                </span>
+            ),
+        },
+    ];
+
+    return (
+        <DataTable
+            id={holders ? 'mcp-actions' : 'mcp-own-actions'}
+            label={t('mcp.actions.title')}
+            columns={columns}
+            rows={actions}
+            rowKey={(action) => action.id}
+            empty={t('mcp.actions.empty')}
+            query={query}
+            pages={pages}
+            filters={filters}
+        />
+    );
+}

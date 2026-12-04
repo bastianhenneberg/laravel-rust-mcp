@@ -1,9 +1,35 @@
 import { type ComponentProps, type ComponentType, createContext, type ReactNode, useContext } from 'react';
 
+/** A column of a list: `id` is also the name the server sorts by. */
+export interface McpTableColumn<T> {
+    id: string;
+    header: string;
+    cell: (row: T) => ReactNode;
+    sortable?: boolean | 'desc-first';
+    hideable?: boolean;
+    showFrom?: 'sm' | 'md' | 'lg';
+    className?: string;
+}
+
+/** A list as the application draws all of its lists; with `query` and `pages` the server sorts, filters and pages it. */
+export interface McpTableProps<T> {
+    id: string;
+    label: string;
+    columns: McpTableColumn<T>[];
+    rows: T[];
+    rowKey: (row: T) => string | number;
+    empty: string;
+    query?: Record<string, string | number | null>;
+    pages?: { current: number; last: number; total: number; previous: string | null; next: string | null };
+    filters?: ReactNode;
+    actions?: ReactNode;
+}
+
 /**
  * The application's own components, which the package's components are built from, so they look and behave like
  * the rest of the application. The shapes are shadcn/ui's, plus a few an application has anyway: a section of a
- * settings page, a dialog that asks before a change, a password field and a button that copies a text.
+ * settings page, a dialog that asks before a change, a password field, a button that copies a text and the table every
+ * list of the application is drawn with.
  */
 export interface McpComponents {
     FormSection: ComponentType<{ id?: string; title: string; description?: string; children: ReactNode }>;
@@ -61,6 +87,7 @@ export interface McpComponents {
         error?: string;
     }>;
     CopyButton: ComponentType<{ text: string; label: string }>;
+    DataTable: <T extends object>(props: McpTableProps<T>) => ReactNode;
 }
 
 const Components = createContext<McpComponents | null>(null);

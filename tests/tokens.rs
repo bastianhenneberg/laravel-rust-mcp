@@ -164,7 +164,20 @@ async fn tokens_are_listed_newest_first_with_what_they_reach(_app: Application) 
     assert_eq!(listed["areas"], json!([{ "name": "notes", "label": "Notes" }]));
     assert_eq!(listed["expired"], false);
     assert_eq!(listed["revoke"], "/revoke");
+    assert_eq!(
+        (listed["connected"].clone(), listed["last_client"].clone()),
+        (json!(false), json!(null))
+    );
     assert!(listed.get("secret_hash").is_none());
+    assert!(listed.get("holder").is_none());
+
+    // Among everyone's tokens it says whose it is, and whoever may only look gets no way to revoke it...
+    let theirs = ListedToken::new(tokens[0].clone(), &areas, "/revoke".to_owned())
+        .held_by("Ada".to_owned(), Some("/users/1".to_owned()))
+        .locked();
+    let theirs = serde_json::to_value(theirs)?;
+    assert_eq!(theirs["holder"], json!({ "name": "Ada", "href": "/users/1" }));
+    assert_eq!(theirs["revoke"], json!(null));
 
     Ok(())
 }

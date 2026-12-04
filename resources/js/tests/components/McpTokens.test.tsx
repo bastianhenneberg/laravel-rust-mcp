@@ -22,10 +22,14 @@ const token = {
     expires_at: '2027-03-01T10:00:00Z',
     expired: false,
     revoke: '/profile/mcp-tokens/7',
+    id: 7,
+    last_client: null,
+    connected: false,
 };
 
 const mcp: McpSection = {
     tokens: [token],
+    actions: [],
     areas: [
         { name: 'notes', label: 'Notes', preselected: true, closed: false },
         { name: 'admin', label: 'Administration', preselected: false, closed: false },
@@ -63,6 +67,28 @@ describe.each(['de', 'en'])('MCP tokens (%s)', (locale) => {
 
         render(<McpTokenList tokens={[]} />, { wrapper: Ui });
         expect(screen.getByText(t('empty'))).toBeTruthy();
+    });
+
+    it('shows whose token it is, its client and that it is connected, and no revoking for whoever may only look', () => {
+        renderSection();
+        const connected = {
+            ...token,
+            id: 8,
+            name: 'Desktop',
+            last_used_at: new Date(Date.now() - 3 * 60_000).toISOString(),
+            last_client: 'claude-code 2.1.0',
+            connected: true,
+            revoke: null,
+            holder: { name: 'Ada Lovelace', href: '/administration/users/2/edit' },
+        };
+        render(<McpTokenList tokens={[connected]} />, { wrapper: Ui });
+
+        const ago = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }).format(-3, 'minute');
+        expect(screen.getByText(t('connected', { ago }))).toBeTruthy();
+        expect(screen.getByText(new RegExp(t('last_client', { client: 'claude-code 2.1.0' })))).toBeTruthy();
+        expect(screen.getByRole('link', { name: 'Ada Lovelace' }).getAttribute('href')).toBe(connected.holder.href);
+        expect(screen.queryByRole('button', { name: t('revoke_label', { name: 'Desktop' }) })).toBeNull();
+        expect(screen.getByRole('button', { name: t('revoke_label', { name: token.name }) })).toBeTruthy();
     });
 
     it('makes a token with the usual areas ticked and the others only on request, after the password', async () => {

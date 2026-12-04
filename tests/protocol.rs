@@ -465,6 +465,83 @@ async fn the_last_use_is_noted_at_most_once_a_minute(app: Application) -> larave
 }
 
 #[laravel::test(app = common::create)]
+async fn the_client_is_noted_as_it_introduces_itself(app: Application) -> laravel::Result<()> {
+    let token = User::named("Ada").await?.token(&["notes"], false).await?;
+    let id: i64 = token.split('_').nth(1).unwrap().parse()?;
+    let client = async || McpToken::find_or_fail(id).await.map(|token| token.last_client);
+    let sent = |agent: &str, params: Value| {
+        app.post("/mcp")
+            .header("authorization", format!("Bearer {token}"))
+            .header("user-agent", agent)
+            .json(json!({ "jsonrpc": "2.0", "id": 1, "method": "ping", "params": params }))
+    };
+
+    // Without a name of its own, its agent is a guess...
+    sent("curl/8.5.0", json!({})).await.assert_ok();
+    assert_eq!(client().await?.as_deref(), Some("curl/8.5.0"));
+
+    // ...which the name it gives in `initialize` replaces at once, though it was used within the minute...
+    rpc(
+        &app,
+        &token,
+        "initialize",
+        json!({
+            "protocolVersion": "2025-11-25",
+            "capabilities": {},
+            "clientInfo": { "name": "claude-code", "version": "2.1.0" },
+        }),
+    )
+    .await
+    .assert_ok();
+    assert_eq!(client().await?.as_deref(), Some("claude-code 2.1.0"));
+    sent("node", json!({})).await.assert_ok();
+    assert_eq!(client().await?.as_deref(), Some("claude-code 2.1.0"));
+
+    // ...as does the name in every request's `_meta` since 2026-07-28, kept without control characters and short...
+    let long = format!("cursor\u{7}{}", "x".repeat(300));
+    sent(
+        "node",
+        json!({ "_meta": {
+            VERSION_META: "2026-07-28",
+            "io.modelcontextprotocol/clientInfo": { "name": long },
+        } }),
+    )
+    .await
+    .assert_ok();
+    let noted = client().await?.unwrap();
+    assert!(noted.starts_with("cursorxxx"), "{noted}");
+    assert_eq!(noted.chars().count(), 255);
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn a_token_counts_as_connected_while_used_within_ten_minutes(app: Application) -> laravel::Result<()> {
+    let token = User::named("Ada").await?.token(&["notes"], false).await?;
+    let id: i64 = token.split('_').nth(1).unwrap().parse()?;
+    let mut stored = McpToken::find_or_fail(id).await?;
+    assert!(!stored.is_connected());
+
+    rpc(&app, &token, "ping", json!({})).await.assert_ok();
+    stored = McpToken::find_or_fail(id).await?;
+    assert!(stored.is_connected());
+
+    update!(stored {
+        last_used_at: Some(laravel::now().minus(11.minutes()).timestamp())
+    })
+    .await?;
+    assert!(!stored.is_connected());
+    update!(stored {
+        last_used_at: Some(laravel::now().timestamp()),
+        expires_at: Some(laravel::now().minus(1.minutes()).timestamp())
+    })
+    .await?;
+    assert!(!stored.is_connected() && stored.is_expired());
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
 async fn a_body_too_large_is_refused_before_anyone_signs_in(app: Application) -> laravel::Result<()> {
     app.post("/mcp")
         .header("content-type", "application/json")

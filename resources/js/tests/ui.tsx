@@ -1,6 +1,6 @@
 import { type ReactNode } from 'react';
 
-import { type McpComponents, McpUi } from '../ui';
+import { type McpComponents, type McpTableProps, McpUi } from '../ui';
 
 // Plain elements in place of the application's components: the tests check the package's components, not how an
 // application draws them...
@@ -49,6 +49,36 @@ const components: McpComponents = {
         </div>
     ),
     CopyButton: ({ label }) => <button type="button">{label}</button>,
+    DataTable: <T extends object>({ label, columns, rows, rowKey, empty, filters, actions }: McpTableProps<T>) => (
+        <>
+            {filters}
+            {actions}
+            <table aria-label={label}>
+                <thead>
+                    <tr>
+                        {columns.map((column) => (
+                            <th key={column.id}>{column.header}</th>
+                        ))}
+                    </tr>
+                </thead>
+                <tbody>
+                    {rows.length === 0 ? (
+                        <tr>
+                            <td>{empty}</td>
+                        </tr>
+                    ) : (
+                        rows.map((row) => (
+                            <tr key={rowKey(row)}>
+                                {columns.map((column) => (
+                                    <td key={column.id}>{column.cell(row)}</td>
+                                ))}
+                            </tr>
+                        ))
+                    )}
+                </tbody>
+            </table>
+        </>
+    ),
 };
 
 export function Ui({ children }: { children: ReactNode }) {

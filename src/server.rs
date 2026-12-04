@@ -15,7 +15,7 @@ use serde_json::{Map, Value};
 use crate::area::{Areas, McpHolder};
 use crate::audit::{self, Outcome};
 use crate::settings::{AreaState, McpSettings};
-use crate::token::McpToken;
+use crate::token::{Client, McpToken};
 use crate::tool::{McpRequest, Tool, Tools};
 
 /// The versions that carry their version in every request, in order of preference.
@@ -23,6 +23,7 @@ const STATELESS: [ProtocolVersion; 1] = [ProtocolVersion::V_2026_07_28];
 /// The versions that begin with `initialize`, newest first.
 const INITIALIZED: [ProtocolVersion; 2] = [ProtocolVersion::V_2025_11_25, ProtocolVersion::V_2025_06_18];
 const VERSION_META: &str = "io.modelcontextprotocol/protocolVersion";
+const CLIENT_META: &str = "io.modelcontextprotocol/clientInfo";
 
 /// Answers every MCP request at the route [`routes`](crate::routes) gives it.
 pub(crate) async fn serve<U: McpHolder + 'static>(parts: Parts, request: Request) -> laravel::Result<Response> {
@@ -41,7 +42,8 @@ pub(crate) async fn serve<U: McpHolder + 'static>(parts: Parts, request: Request
     let holder = format!("{}:{}", user.holder_kind(), user.mcp_holder_id());
     rate_limit::attempt(&format!("mcp:{holder}:minute"), Limit::per_minute(120)).await??;
     rate_limit::attempt(&format!("mcp:{holder}:hour"), Limit::per_hour(3_000)).await??;
-    token.mark_used().await?;
+    let message = serde_json::from_slice::<Value>(request.content().map_or(&[][..], |body| body.as_ref())).ok();
+    token.mark_used(client(&request, message.as_ref())).await?;
 
     let session = Session {
         user,
@@ -51,7 +53,7 @@ pub(crate) async fn serve<U: McpHolder + 'static>(parts: Parts, request: Request
         request: McpRequest::new(parts, token),
     };
 
-    Ok(session.user.speaking(session.respond(&request)).await)
+    Ok(session.user.speaking(session.respond(&request, message)).await)
 }
 
 struct Session<U: McpHolder + 'static> {
@@ -63,9 +65,8 @@ struct Session<U: McpHolder + 'static> {
 }
 
 impl<U: McpHolder + 'static> Session<U> {
-    async fn respond(&self, request: &Request) -> Response {
-        let Ok(message) = serde_json::from_slice::<Value>(request.content().map_or(&[][..], |body| body.as_ref()))
-        else {
+    async fn respond(&self, request: &Request, message: Option<Value>) -> Response {
+        let Some(message) = message else {
             return error(
                 None,
                 &Value::Null,
@@ -245,6 +246,22 @@ impl<U: McpHolder + 'static> Session<U> {
             to_value(&CallToolResult::error(vec![ContentBlock::text(text)])),
             outcome,
         )
+    }
+}
+
+/// Who sends the request: the client named in `initialize`, or since 2026-07-28 in every request's `_meta`, else
+/// its `User-Agent`.
+fn client<'a>(request: &'a Request, message: Option<&'a Value>) -> Client<'a> {
+    let params = message.and_then(|message| message.get("params"));
+    let introduced = params
+        .and_then(|params| params.get("clientInfo"))
+        .or_else(|| params.and_then(|params| params.get("_meta")?.get(CLIENT_META)));
+    let named = introduced.and_then(|info| info.get("name")?.as_str());
+
+    match (named, introduced.and_then(|info| info.get("version")?.as_str())) {
+        (Some(name), Some(version)) => Client::Introduced(format!("{name} {version}")),
+        (Some(name), None) => Client::Introduced(name.to_owned()),
+        (None, _) => request.header("user-agent").map_or(Client::Unknown, Client::Agent),
     }
 }
 
