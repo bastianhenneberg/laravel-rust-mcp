@@ -1,6 +1,7 @@
 mod common;
 
 use common::{Note, User};
+use laravel::feature;
 use laravel::model::{create, update};
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
@@ -141,6 +142,46 @@ async fn switched_off_the_endpoint_is_missing_before_anyone_signs_in(app: Applic
     // The token rested, and works again once MCP is back on...
     McpSettings::default().save().await?;
     rpc(&app, &token, "ping", json!({})).await.assert_ok();
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn switched_off_no_tool_answers_tokens_are_still_revoked_and_the_areas_stay(
+    app: Application,
+) -> laravel::Result<()> {
+    let mut boss = User::named("Boss").await?;
+    update!(boss { is_admin: true }).await?;
+    let token = boss.token(&["notes", "admin"], false).await?;
+    let spare = boss.token(&["notes"], false).await?;
+    McpSettings {
+        areas: [("admin".to_owned(), AreaState::Off)].into(),
+        ..McpSettings::default()
+    }
+    .save()
+    .await?;
+
+    feature::deactivate(laravel_rust_mcp::endpoint).await?;
+    rpc(&app, &token, "tools/list", json!({})).await.assert_not_found();
+    rpc(&app, &token, "tools/call", json!({ "name": "notes_list" }))
+        .await
+        .assert_not_found();
+    let spare_id = McpToken::query()
+        .order_by(McpToken::id.desc())
+        .first()
+        .await?
+        .or_abort(404)?
+        .id;
+    app.delete(format!("/oversight/mcp/tokens/{spare_id}"))
+        .header("accept", "application/json")
+        .acting_as(&boss)
+        .await
+        .assert_no_content();
+    assert!(McpToken::find(spare_id).await?.is_none());
+
+    feature::activate(laravel_rust_mcp::endpoint).await?;
+    assert_eq!(listed(&app, &token).await, ["notes_list", "notes_add"]);
+    rpc(&app, &spare, "tools/list", json!({})).await.assert_unauthorized();
 
     Ok(())
 }

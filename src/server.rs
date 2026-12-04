@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use laravel::axum::http::request::Parts;
 use laravel::db;
+use laravel::feature;
 use laravel::prelude::*;
 use laravel::rate_limit::{self, Limit};
 use laravel::validation::InvalidInput;
@@ -27,11 +28,6 @@ const CLIENT_META: &str = "io.modelcontextprotocol/clientInfo";
 
 /// Answers every MCP request at the route [`routes`](crate::routes) gives it.
 pub(crate) async fn serve<U: McpHolder + 'static>(parts: Parts, request: Request) -> laravel::Result<Response> {
-    // Switched off, the endpoint is as missing as any unknown path, before it says anything about a token...
-    let settings = McpSettings::current().await?;
-    if !settings.enabled {
-        return Ok(StatusCode::NOT_FOUND.into_response());
-    }
     if !same_origin(&request) {
         return Ok(StatusCode::FORBIDDEN.into_response());
     }
@@ -43,6 +39,10 @@ pub(crate) async fn serve<U: McpHolder + 'static>(parts: Parts, request: Request
     rate_limit::attempt(&format!("mcp:{holder}"), Limit::per_minute(50)).await??;
     let message = serde_json::from_slice::<Value>(request.content().map_or(&[][..], |body| body.as_ref())).ok();
     token.mark_used(client(&request, message.as_ref())).await?;
+    // Only for a real token: one query reads every switch, the areas' among them, and stores the defaults of those
+    // never set. A request without a token reads the endpoint's own switch alone...
+    feature::all().await?;
+    let settings = McpSettings::current().await?;
 
     let session = Session {
         user,

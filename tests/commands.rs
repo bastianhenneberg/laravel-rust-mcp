@@ -4,7 +4,7 @@ mod common;
 
 use common::User;
 use laravel::testing::prelude::*;
-use laravel_rust_mcp::{McpSettings, McpToken};
+use laravel_rust_mcp::{AreaState, McpSettings, McpToken};
 
 #[laravel::test(app = common::create)]
 async fn a_token_is_issued_listed_and_revoked(app: Application) -> laravel::Result<()> {
@@ -69,12 +69,21 @@ async fn mcp_is_switched_off(app: Application) -> laravel::Result<()> {
 }
 
 #[laravel::test(app = common::create)]
-async fn mcp_is_switched_on_again(app: Application) -> laravel::Result<()> {
+async fn mcp_is_switched_on_again_with_its_areas_as_they_were(app: Application) -> laravel::Result<()> {
+    let areas = [("notes".to_owned(), AreaState::ReadOnly)].into();
+    McpSettings { enabled: true, areas }.save().await?;
+
     app.command("mcp:disable").await.assert_successful();
     app.command("mcp:enable").await.assert_successful();
 
     // Settings are read once per request: this is the first read here.
-    assert!(McpSettings::current().await?.enabled);
+    assert_eq!(
+        McpSettings::current().await?,
+        McpSettings {
+            enabled: true,
+            areas: [("notes".to_owned(), AreaState::ReadOnly)].into()
+        }
+    );
 
     Ok(())
 }

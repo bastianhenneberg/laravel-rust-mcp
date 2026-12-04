@@ -11,8 +11,8 @@ pub struct MenuItem {
     /// Where it is, as the application mounted [`admin_routes`](crate::admin_routes) or
     /// [`settings_routes`](crate::settings_routes).
     pub href: String,
-    /// The flag that switches MCP, `mcp`, stored as [`McpSettings`](crate::McpSettings). The pages answer while it is
-    /// off, so tokens can still be looked after and MCP switched on again.
+    /// The flag that switches MCP, `mcp`: [`endpoint`](crate::endpoint). The pages answer while it is off, so tokens
+    /// can still be looked after and MCP switched on again.
     pub flag: &'static str,
 }
 

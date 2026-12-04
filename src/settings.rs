@@ -5,6 +5,7 @@ use laravel::prelude::Enum;
 use serde::{Deserialize, Serialize};
 
 use crate::area::Area;
+use crate::switch::endpoint;
 
 /// How far tokens reach into an [`Area`], as the installation's administrator switched it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
@@ -24,16 +25,15 @@ impl AreaState {
     pub const ALL: [AreaState; 3] = [AreaState::On, AreaState::ReadOnly, AreaState::Off];
 }
 
-/// The switches for MCP in the whole installation, kept in the application's feature store under `mcp`.
+/// What is switched for MCP in the whole installation: the [switch](crate::endpoint) and, kept apart from it under
+/// `mcp_areas` in the application's feature store, the state of each area.
 ///
 /// Tokens stay whatever is switched: they only rest while MCP or their areas are off, and work again once switched back
-/// on.
+/// on. Switching MCP off and on again leaves the areas as they were.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-// An area added later, or one dropped since, must not make the stored value unreadable, which would quietly switch
-// everything back on...
 #[serde(default)]
 pub struct McpSettings {
-    /// Whether the endpoint answers at all. Off, it is as missing as an unknown path, and pages offer no tokens.
+    /// Whether the endpoint answers at all: the [switch](crate::endpoint).
     pub enabled: bool,
     /// The state of each area, by name; an area not named is [on](AreaState::On).
     pub areas: BTreeMap<String, AreaState>,
@@ -55,7 +55,10 @@ impl McpSettings {
     ///
     /// When the feature store can't be read.
     pub async fn current() -> laravel::Result<Self> {
-        Ok(feature::value(stored).await?.unwrap_or_default())
+        Ok(Self {
+            enabled: feature::active(endpoint).await?,
+            areas: feature::value(area_states).await?.unwrap_or_default(),
+        })
     }
 
     /// Stores the switches for every later request.
@@ -64,7 +67,13 @@ impl McpSettings {
     ///
     /// When the feature store can't be written.
     pub async fn save(self) -> laravel::Result<()> {
-        feature::activate_with(stored, self).await
+        if self.enabled {
+            feature::activate(endpoint).await?;
+        } else {
+            feature::deactivate(endpoint).await?;
+        }
+
+        feature::activate_with(area_states, self.areas).await
     }
 
     /// The state of `area`.
@@ -80,11 +89,13 @@ impl McpSettings {
     }
 }
 
-#[flag(name = "mcp")]
+// A state an older version knew and this one doesn't makes the stored value unreadable; the store then runs this
+// again, which opens every area: closing one stays a decision someone takes again...
+#[flag(name = "mcp_areas")]
 #[expect(
     clippy::unnecessary_wraps,
     reason = "a flag with a value is `Some(value)`, `None` would mean off"
 )]
-fn stored() -> Option<McpSettings> {
-    Some(McpSettings::default())
+fn area_states() -> Option<BTreeMap<String, AreaState>> {
+    Some(BTreeMap::new())
 }

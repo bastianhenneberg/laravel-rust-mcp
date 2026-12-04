@@ -143,12 +143,15 @@ Ohne eines von beiden zeigen die Token-Seiten nichts.
 
 ## 6. Einschalten
 
-MCP ist von Anfang an an. Die Schalter liegen im Feature-Speicher unter dem Flag `mcp`, als `McpSettings`: MCP als Ganzes, aus antwortet der Endpunkt mit `404`, und jeder Bereich an, nur lesen oder aus. Die Tokens bleiben, was auch geschaltet ist, und wirken wieder, sobald zurückgeschaltet ist. Die Einstellungsseite liegt nicht hinter diesem Schalter, sie kann MCP also immer wieder einschalten.
+Der Endpunkt antwortet, solange das Feature-Flag `mcp` an ist, und das ist es von Anfang an. Schaltest du es aus, antwortet der Endpunkt mit `404`, als gäbe es den Pfad nicht, und kein Werkzeug antwortet; die Tokens bleiben und wirken wieder, sobald es wieder an ist:
 
-```sh
-laravel mcp:disable
-laravel mcp:enable
+```rust,ignore
+laravel::feature::deactivate(laravel_rust_mcp::endpoint).await?;
 ```
+
+`laravel mcp:disable` und `laravel mcp:enable` tun dasselbe, ebenso die Einstellungsseite. Die Seiten zur Token-Verwaltung und die Einstellungen liegen nicht hinter dem Schalter: Tokens lassen sich auch bei ausgeschaltetem MCP widerrufen, und MCP lässt sich wieder einschalten.
+
+Neben dem Schalter halten die Einstellungen jeden Bereich an, nur lesend oder aus (`McpSettings`, gespeichert unter `mcp_areas`). Aus- und wieder Einschalten lässt sie, wie sie waren.
 
 `laravel_rust_mcp::menu()` liefert die Seiten des Pakets, die du eingehängt hast, für dein Menü, mit Textschlüssel, Link und Flag. Zeige jede jedem, der die Prüfung besteht, hinter die du sie gehängt hast.
 

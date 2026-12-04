@@ -5,9 +5,10 @@
 use std::pin::Pin;
 
 use laravel::console::{Console, command};
+use laravel::feature;
 use laravel::prelude::*;
 
-use crate::{Expiry, Issued, McpAction, McpHolder, McpSettings, McpToken, NewToken, USER, issue};
+use crate::{Expiry, Issued, McpAction, McpHolder, McpToken, NewToken, USER, endpoint, issue};
 
 type Issuing = Pin<Box<dyn Future<Output = laravel::Result<Option<Issued>>> + Send>>;
 
@@ -180,8 +181,9 @@ pub async fn disable(console: &mut Console) -> laravel::Result<()> {
 }
 
 async fn switch(enabled: bool) -> laravel::Result<()> {
-    let mut settings = McpSettings::current().await?;
-    settings.enabled = enabled;
-
-    settings.save().await
+    if enabled {
+        feature::activate(endpoint).await
+    } else {
+        feature::deactivate(endpoint).await
+    }
 }

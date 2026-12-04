@@ -143,12 +143,15 @@ Without either, the token pages show nothing.
 
 ## 6. Switch it on
 
-MCP is on from the start. The switches live in the feature store under the flag `mcp`, as `McpSettings`: MCP as a whole, which makes the endpoint answer `404` when off, and each area on, to reading only, or off. Tokens stay whatever is switched and work again once switched back. The settings page is not behind this switch, so it can always switch MCP on again.
+The endpoint answers while the feature flag `mcp` is on, and it is from the start. Switched off, the endpoint answers `404`, as a path that doesn't exist, and no tool answers; tokens are kept and work again once it is back on:
 
-```sh
-laravel mcp:disable
-laravel mcp:enable
+```rust,ignore
+laravel::feature::deactivate(laravel_rust_mcp::endpoint).await?;
 ```
+
+`laravel mcp:disable` and `laravel mcp:enable` do the same, and so does the settings page. The pages for looking after tokens and the settings are not behind the switch: tokens can still be revoked while MCP is off, and MCP switched on again.
+
+Apart from the switch, the settings keep each area on, to reading only, or off (`McpSettings`, stored under `mcp_areas`). Switching MCP off and on again leaves them as they were.
 
 `laravel_rust_mcp::menu()` lists the package's pages you mounted, for your menu, with their label key, link and flag. Show each to whoever passes the guard you mounted it behind.
 

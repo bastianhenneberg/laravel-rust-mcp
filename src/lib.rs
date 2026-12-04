@@ -19,6 +19,7 @@ mod menu;
 pub mod oversight;
 mod server;
 mod settings;
+mod switch;
 mod token;
 mod tool;
 #[cfg(feature = "ui")]
@@ -39,6 +40,7 @@ pub use menu::{MenuItem, menu};
 pub use oversight::actions::ListedAction;
 pub use oversight::{Asking, Described, Holder, HolderIds, McpAdministration, OwnTokens, Revoked, Visible};
 pub use settings::{AreaState, McpSettings};
+pub use switch::endpoint;
 pub use token::{
     AREA_CLOSED, AREAS_REQUIRED, CONNECTED_WITHIN_MINUTES, Expiry, Issued, ListedToken, McpToken, NewToken,
     TOO_MANY_TOKENS, TokenLimit, has_tokens, issue, revoke_all_of, tokens_of,
@@ -135,6 +137,7 @@ impl<U: McpHolder + 'static> ServiceProvider for McpServiceProvider<U> {
 pub fn routes<U: McpHolder + 'static>(route: &mut Router) {
     route
         .post("/mcp", server::serve::<U>)
+        .middleware(switch::WhileSwitchedOn)
         .middleware(LimitBody::bytes(256 * 1024));
 }
 
