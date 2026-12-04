@@ -1,6 +1,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use base64::Engine;
+use base64::prelude::BASE64_STANDARD;
+use laravel::axum::body::Body;
 use laravel::axum::http::request::Parts;
 use laravel::db;
 use laravel::feature;
@@ -8,7 +11,7 @@ use laravel::prelude::*;
 use laravel::rate_limit::{self, Limit};
 use laravel::validation::InvalidInput;
 use rmcp::model::{
-    CallToolResult, ContentBlock, DiscoverResult, ErrorCode, ErrorData, Implementation, InitializeResult,
+    CacheScope, CallToolResult, ContentBlock, DiscoverResult, ErrorCode, ErrorData, Implementation, InitializeResult,
     ListToolsResult, ProtocolVersion, ServerCapabilities, Tool as ListedTool, ToolAnnotations, ToolsCapability,
 };
 use serde_json::{Map, Value};
@@ -25,9 +28,26 @@ const STATELESS: [ProtocolVersion; 1] = [ProtocolVersion::V_2026_07_28];
 const INITIALIZED: [ProtocolVersion; 2] = [ProtocolVersion::V_2025_11_25, ProtocolVersion::V_2025_06_18];
 const VERSION_META: &str = "io.modelcontextprotocol/protocolVersion";
 const CLIENT_META: &str = "io.modelcontextprotocol/clientInfo";
+const CAPABILITIES_META: &str = "io.modelcontextprotocol/clientCapabilities";
+const SERVER_META: &str = "io.modelcontextprotocol/serverInfo";
 
 /// Answers every MCP request at the route [`routes`](crate::routes) gives it.
-pub(crate) async fn serve<U: McpHolder + 'static>(parts: Parts, request: Request) -> laravel::Result<Response> {
+pub(crate) async fn serve<U: McpHolder + 'static>(
+    parts: Parts,
+    read: Result<Request, laravel::Error>,
+) -> laravel::Result<Response> {
+    // A body that isn't JSON is the protocol's parse error, which the framework would answer in its own words...
+    let (request, message) = match read {
+        Ok(request) => {
+            let message = serde_json::from_slice::<Value>(request.content().map_or(&[][..], |body| body.as_ref())).ok();
+            (request, message)
+        }
+        Err(error) if error.status() == StatusCode::BAD_REQUEST => (
+            Request::from_http(laravel::axum::http::Request::from_parts(parts.clone(), Body::empty())),
+            None,
+        ),
+        Err(error) => return Err(error),
+    };
     if !same_origin(&request) {
         return Ok(StatusCode::FORBIDDEN.into_response());
     }
@@ -37,7 +57,6 @@ pub(crate) async fn serve<U: McpHolder + 'static>(parts: Parts, request: Request
     };
     let holder = format!("{}:{}", user.holder_kind(), user.mcp_holder_id());
     rate_limit::attempt(&format!("mcp:{holder}"), Limit::per_minute(50)).await??;
-    let message = serde_json::from_slice::<Value>(request.content().map_or(&[][..], |body| body.as_ref())).ok();
     token.mark_used(client(&request, message.as_ref())).await?;
     // Only for a real token: one query reads every switch, the areas' among them, and stores the defaults of those
     // never set. A request without a token reads the endpoint's own switch alone...
@@ -69,62 +88,50 @@ impl<U: McpHolder + 'static> Session<U> {
     async fn respond(&self, request: &Request, message: Option<Value>) -> Response {
         let Some(message) = message else {
             return error(
-                None,
+                StatusCode::BAD_REQUEST,
                 &Value::Null,
                 &ErrorData::new(ErrorCode::PARSE_ERROR, "Parse error", None),
             );
         };
         let Some(message) = message.as_object() else {
             // Batches are gone from the protocol since 2025-06-18...
-            return error(None, &Value::Null, &invalid_request());
+            return error(StatusCode::BAD_REQUEST, &Value::Null, &invalid_request());
         };
         let Some(id) = message.get("id").cloned() else {
             return StatusCode::ACCEPTED.into_response();
         };
         // A request's id is text or a number, never null...
         if !(id.is_string() || id.is_i64() || id.is_u64()) {
-            return error(None, &Value::Null, &invalid_request());
+            return error(StatusCode::BAD_REQUEST, &Value::Null, &invalid_request());
         }
         let Some(method) = message.get("method").and_then(Value::as_str) else {
-            return error(None, &id, &invalid_request());
+            return error(StatusCode::BAD_REQUEST, &id, &invalid_request());
         };
         let params = message.get("params").cloned().unwrap_or(Value::Null);
 
-        let version = match params.pointer(&format!("/_meta/{}", VERSION_META.replace('/', "~1"))) {
-            Some(asked) => {
-                let Some(version) = STATELESS
-                    .into_iter()
-                    .find(|version| Some(version.as_str()) == asked.as_str())
-                else {
-                    return error(Some(&STATELESS[0]), &id, &unsupported_version());
-                };
-                if !headers_match(request, method, &params) {
-                    let mismatch = ErrorData::new(ErrorCode::HEADER_MISMATCH, "Header mismatch", None);
-                    return error(Some(&version), &id, &mismatch);
-                }
-                Some(version)
-            }
-            None => None,
+        let stateless = match is_stateless(request, method, &params) {
+            Ok(stateless) => stateless,
+            Err(refused) => return error(StatusCode::BAD_REQUEST, &id, &refused),
         };
 
         let answer = match method {
             "initialize" => Ok(initialize(&params)),
-            "server/discover" => Ok(to_value(
-                &DiscoverResult::new(STATELESS.into_iter().chain(INITIALIZED).collect(), capabilities())
-                    .with_server_info(implementation()),
-            )),
+            "server/discover" => Ok(to_value(&DiscoverResult::new(
+                STATELESS.into_iter().chain(INITIALIZED).collect(),
+                capabilities(),
+            ))),
             "ping" => Ok(Value::Object(Map::new())),
-            "tools/list" => self
-                .list()
-                .await
-                .map(|tools| to_value(&ListToolsResult::with_all_items(tools))),
+            "tools/list" => self.list().await.map(|tools| to_value(&listed(tools, stateless))),
             "tools/call" => self.call(&params).await,
             _ => Err(ErrorData::new(ErrorCode::METHOD_NOT_FOUND, "Method not found", None)),
         };
 
         match answer {
-            Ok(result) => success(version.is_some(), &id, result),
-            Err(data) => error(version.as_ref(), &id, &data),
+            Ok(result) => success(stateless, &id, result),
+            Err(data) if stateless && data.code == ErrorCode::METHOD_NOT_FOUND => {
+                error(StatusCode::NOT_FOUND, &id, &data)
+            }
+            Err(data) => error(StatusCode::OK, &id, &data),
         }
     }
 
@@ -151,7 +158,7 @@ impl<U: McpHolder + 'static> Session<U> {
             .filter(|tool| {
                 reached
                     .get(tool.area().name)
-                    .is_some_and(|&reading_only| !(tool.writes() && reading_only))
+                    .is_some_and(|&reading_only| !(tool.effect().writes() && reading_only))
             })
             .cloned()
             .collect())
@@ -167,10 +174,12 @@ impl<U: McpHolder + 'static> Session<U> {
                     Value::Object(schema) => schema,
                     _ => Map::new(),
                 };
+                let effect = tool.effect();
                 ListedTool::new(tool.name(), tool.description(&self.user), schema).with_annotations(
                     ToolAnnotations::new()
-                        .read_only(!tool.writes())
-                        .destructive(tool.writes())
+                        .read_only(!effect.writes())
+                        .destructive(effect.is_destructive())
+                        .idempotent(effect.is_idempotent())
                         .open_world(false),
                 )
             })
@@ -185,7 +194,7 @@ impl<U: McpHolder + 'static> Session<U> {
             return Err(ErrorData::invalid_params(format!("Unknown tool: {name}"), None));
         };
 
-        if !tool.writes() {
+        if !tool.effect().writes() {
             return Ok(self.answer(tool.call(&self.user, arguments, &self.request).await).0);
         }
 
@@ -303,11 +312,82 @@ fn same_origin(request: &Request) -> bool {
         .is_none_or(|origin| origin == laravel::url::to("/").trim_end_matches('/'))
 }
 
-/// Whether the `Mcp-Method` and `Mcp-Name` headers, when sent, say what the body says.
-fn headers_match(request: &Request, method: &str, params: &Value) -> bool {
-    let named = params.get("name").and_then(Value::as_str);
-    request.header("mcp-method").is_none_or(|header| header == method)
-        && (method != "tools/call" || request.header("mcp-name").is_none_or(|header| Some(header) == named))
+/// Whether the request speaks a version that carries its version in every request, checked as its version asks: since
+/// 2026-07-28 the headers must say what the body says and `_meta` must name the client's capabilities; before, a
+/// request after `initialize` names its version in a header.
+fn is_stateless(request: &Request, method: &str, params: &Value) -> Result<bool, ErrorData> {
+    let header = sole_header(request, "mcp-protocol-version")?;
+    let Some(asked) = meta(params, VERSION_META) else {
+        return match header {
+            Some(header) if INITIALIZED.iter().any(|version| version.as_str() == header) => Ok(false),
+            Some(header) if STATELESS.iter().any(|version| version.as_str() == header) => {
+                Err(missing_meta(VERSION_META))
+            }
+            Some(header) => Err(unsupported_version(header)),
+            None if method == "initialize" => Ok(false),
+            None => Err(header_mismatch("The MCP-Protocol-Version header is missing.")),
+        };
+    };
+    let asked = asked.as_str().unwrap_or_default();
+    if !STATELESS.iter().any(|version| version.as_str() == asked) {
+        return Err(unsupported_version(asked));
+    }
+
+    if header != Some(asked) {
+        return Err(header_mismatch(
+            "The MCP-Protocol-Version header doesn't match the body.",
+        ));
+    }
+    if sole_header(request, "mcp-method")? != Some(method) {
+        return Err(header_mismatch(
+            "The Mcp-Method header is missing or doesn't match the body.",
+        ));
+    }
+    if method == "tools/call" {
+        let named = sole_header(request, "mcp-name")?.and_then(decoded);
+        if named.is_none() || named.as_deref() != params.get("name").and_then(Value::as_str) {
+            return Err(header_mismatch(
+                "The Mcp-Name header is missing or doesn't match the body.",
+            ));
+        }
+    }
+    if !meta(params, CAPABILITIES_META).is_some_and(Value::is_object) {
+        return Err(missing_meta(CAPABILITIES_META));
+    }
+
+    Ok(true)
+}
+
+fn meta<'a>(params: &'a Value, key: &str) -> Option<&'a Value> {
+    params.get("_meta")?.get(key)
+}
+
+/// A header the request sends once, if at all: sent twice, a gateway might route by one value and the server read
+/// the other.
+fn sole_header<'a>(request: &'a Request, name: &str) -> Result<Option<&'a str>, ErrorData> {
+    let mut values = request.headers().get_all(name).iter();
+    let Some(value) = values.next() else {
+        return Ok(None);
+    };
+    if values.next().is_some() {
+        return Err(header_mismatch("A header is sent more than once."));
+    }
+
+    match value.to_str() {
+        Ok(value) => Ok(Some(value)),
+        Err(_) => Err(header_mismatch("A header holds characters it may not.")),
+    }
+}
+
+/// A header's value, which a client sends as `=?base64?…?=` when it isn't plain ASCII.
+fn decoded(header: &str) -> Option<String> {
+    match header
+        .strip_prefix("=?base64?")
+        .and_then(|encoded| encoded.strip_suffix("?="))
+    {
+        Some(encoded) => String::from_utf8(BASE64_STANDARD.decode(encoded).ok()?).ok(),
+        None => Some(header.to_owned()),
+    }
 }
 
 fn initialize(params: &Value) -> Value {
@@ -330,8 +410,20 @@ fn capabilities() -> ServerCapabilities {
     capabilities
 }
 
+/// The application, by its name, as the server clients see.
 fn implementation() -> Implementation {
-    Implementation::new(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"))
+    Implementation::new(laravel::config().app.name.clone(), env!("CARGO_PKG_VERSION"))
+}
+
+/// The tools, which since 2026-07-28 say how long a client may keep the list: not at all, as a switch may change it
+/// any moment, and only for this token, whose areas decide what is in it.
+fn listed(tools: Vec<ListedTool>, stateless: bool) -> ListToolsResult {
+    let mut listed = ListToolsResult::with_all_items(tools);
+    if stateless {
+        listed.ttl_ms = Some(0);
+        listed.cache_scope = Some(CacheScope::Private);
+    }
+    listed
 }
 
 fn called(value: Value) -> CallToolResult {
@@ -344,24 +436,22 @@ fn called(value: Value) -> CallToolResult {
 }
 
 fn success(stateless: bool, id: &Value, mut result: Value) -> Response {
-    // Only the newest version knows this field...
-    if !stateless && let Some(result) = result.as_object_mut() {
-        result.remove("resultType");
+    if let Some(result) = result.as_object_mut() {
+        // Only the newest version knows these fields...
+        if stateless {
+            let meta = result.entry("_meta").or_insert_with(|| Value::Object(Map::new()));
+            if let Some(meta) = meta.as_object_mut() {
+                meta.insert(SERVER_META.to_owned(), to_value(&implementation()));
+            }
+        } else {
+            result.remove("resultType");
+        }
     }
 
     Json(serde_json::json!({ "jsonrpc": "2.0", "id": id, "result": result })).into_response()
 }
 
-fn error(stateless: Option<&ProtocolVersion>, id: &Value, data: &ErrorData) -> Response {
-    let status = match data.code {
-        ErrorCode::PARSE_ERROR | ErrorCode::INVALID_REQUEST => StatusCode::BAD_REQUEST,
-        ErrorCode::UNSUPPORTED_PROTOCOL_VERSION | ErrorCode::HEADER_MISMATCH if stateless.is_some() => {
-            StatusCode::BAD_REQUEST
-        }
-        ErrorCode::METHOD_NOT_FOUND if stateless.is_some() => StatusCode::NOT_FOUND,
-        _ => StatusCode::OK,
-    };
-
+fn error(status: StatusCode, id: &Value, data: &ErrorData) -> Response {
     Json(serde_json::json!({ "jsonrpc": "2.0", "id": id, "error": data }))
         .into_response()
         .with_status(status)
@@ -371,7 +461,15 @@ fn invalid_request() -> ErrorData {
     ErrorData::new(ErrorCode::INVALID_REQUEST, "Invalid request", None)
 }
 
-fn unsupported_version() -> ErrorData {
+fn header_mismatch(message: &'static str) -> ErrorData {
+    ErrorData::new(ErrorCode::HEADER_MISMATCH, message, None)
+}
+
+fn missing_meta(key: &str) -> ErrorData {
+    ErrorData::invalid_params(format!("The request's _meta lacks {key}."), None)
+}
+
+fn unsupported_version(requested: &str) -> ErrorData {
     let supported: Vec<&str> = STATELESS
         .iter()
         .chain(&INITIALIZED)
@@ -380,7 +478,7 @@ fn unsupported_version() -> ErrorData {
     ErrorData::new(
         ErrorCode::UNSUPPORTED_PROTOCOL_VERSION,
         "Unsupported protocol version",
-        Some(serde_json::json!({ "supported": supported })),
+        Some(serde_json::json!({ "supported": supported, "requested": requested })),
     )
 }
 

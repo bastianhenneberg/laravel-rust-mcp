@@ -36,6 +36,9 @@ laravel-rust = { version = "0.2.0", default-features = false, features = ["datab
 # The official Rust SDK of the Model Context Protocol (Apache-2.0), for its message types only: the server is the
 # framework's route, so none of rmcp's transports or runtime come along.
 rmcp = { version = "3.12", default-features = false }
+# The de facto standard Base64 crate (MIT/Apache-2.0), which the framework already brings: clients send a tool's
+# name in `Mcp-Name` as `=?base64?…?=` when it isn't plain ASCII, and the server must decode it before comparing.
+base64 = "0.22"
 # Both come with the framework already: the JSON-RPC messages, the tools' arguments and the log's stored arguments.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

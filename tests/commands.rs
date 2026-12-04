@@ -94,6 +94,7 @@ async fn the_log_lists_the_latest_calls(app: Application) -> laravel::Result<()>
     let token = ada.token(&["notes"], false).await?;
     app.post("/mcp")
         .header("authorization", format!("Bearer {token}"))
+        .header("mcp-protocol-version", "2025-11-25")
         .json(json!({
             "jsonrpc": "2.0",
             "id": 1,

@@ -392,7 +392,7 @@ pub(crate) fn writing_tools<U: McpHolder>() -> Boxed<'static, Vec<&'static str>>
 
         Ok(tools
             .iter()
-            .filter(|tool| tool.writes())
+            .filter(|tool| tool.effect().writes())
             .map(|tool| tool.name())
             .collect())
     })

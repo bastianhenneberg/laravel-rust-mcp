@@ -14,8 +14,8 @@ use laravel::view::Html;
 use std::collections::HashMap;
 
 use laravel_rust_mcp_access::{
-    Area, Asking, Called, Described, Expiry, Holder, HolderIds, McpAccessServiceProvider, McpAdministration, McpHolder,
-    McpRequest, NewToken, Tool, USER, Visible, issue,
+    Area, Asking, Called, Described, Effect, Expiry, Holder, HolderIds, McpAccessServiceProvider, McpAdministration,
+    McpHolder, McpRequest, NewToken, Tool, USER, Visible, issue,
 };
 use serde_json::Value;
 
@@ -120,8 +120,8 @@ impl Tool<User> for ListNotes {
         NOTES
     }
 
-    fn writes(&self) -> bool {
-        false
+    fn effect(&self) -> Effect {
+        Effect::Reads
     }
 
     fn description(&self, user: &User) -> String {
@@ -154,8 +154,8 @@ impl Tool<User> for AddNote {
         NOTES
     }
 
-    fn writes(&self) -> bool {
-        true
+    fn effect(&self) -> Effect {
+        Effect::Creates
     }
 
     fn description(&self, _: &User) -> String {
@@ -202,8 +202,8 @@ impl Tool<User> for CountUsers {
         ADMIN
     }
 
-    fn writes(&self) -> bool {
-        false
+    fn effect(&self) -> Effect {
+        Effect::Reads
     }
 
     fn description(&self, _: &User) -> String {

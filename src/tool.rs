@@ -17,7 +17,7 @@ pub type Called<'a> = Pin<Box<dyn Future<Output = laravel::Result<Value>> + Send
 /// Something an MCP client may do as its user, such as listing users.
 ///
 /// Each tool belongs to an [`Area`]; a token sees it only while it reaches that area, its user may use it, and, for a
-/// tool that [writes](Tool::writes), the token may write.
+/// tool whose [effect](Tool::effect) is more than reading, the token may write.
 ///
 /// A tool does what the matching page does, through the same code: it checks the same policy as the handler
 /// **before** it reads its [`arguments`], so that errors don't tell a stranger that a hidden record exists.
@@ -32,8 +32,9 @@ pub trait Tool<U: McpHolder>: Send + Sync + 'static {
     /// The area it belongs to.
     fn area(&self) -> Area;
 
-    /// Whether it changes anything. Tokens that may only read don't see it, and every call is logged.
-    fn writes(&self) -> bool;
+    /// What a call does. Tokens that may only read see only tools that [read](Effect::Reads), every call of the others
+    /// is logged, and clients learn from it whether to ask the user first.
+    fn effect(&self) -> Effect;
 
     /// What it does, for the client and its model, in the user's language.
     fn description(&self, user: &U) -> String;
@@ -43,6 +44,36 @@ pub trait Tool<U: McpHolder>: Send + Sync + 'static {
 
     /// Does it as `user`, with the request the call came in.
     fn call<'a>(&'a self, user: &'a U, arguments: Value, request: &'a McpRequest) -> Called<'a>;
+}
+
+/// What a [`Tool`] does when called, which clients read as its `readOnlyHint`, `destructiveHint` and
+/// `idempotentHint`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Effect {
+    /// Only reads, such as listing users.
+    Reads,
+    /// Makes something new on every call, such as a record or a mail: calling it twice makes two.
+    Creates,
+    /// Sets something to what the arguments say, such as a user's name: calling it again changes nothing more.
+    Updates,
+    /// Removes something, such as a role: calling it again finds nothing left to remove.
+    Deletes,
+}
+
+impl Effect {
+    pub(crate) const fn writes(self) -> bool {
+        !matches!(self, Self::Reads)
+    }
+
+    /// Whether it may overwrite or remove what was there, rather than only add to it.
+    pub(crate) const fn is_destructive(self) -> bool {
+        matches!(self, Self::Updates | Self::Deletes)
+    }
+
+    /// Whether calling it twice with the same arguments does no more than calling it once.
+    pub(crate) const fn is_idempotent(self) -> bool {
+        !matches!(self, Self::Creates)
+    }
 }
 
 /// The HTTP request an MCP call came in, and the token it carries.
@@ -143,4 +174,19 @@ pub async fn arguments<T: DeserializeOwned + Validate + Sync>(arguments: Value) 
     input.validate().await?;
 
     Ok(input)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Effect;
+
+    #[test]
+    fn what_a_tool_does_decides_what_clients_are_told() {
+        let told = |effect: Effect| (effect.writes(), effect.is_destructive(), effect.is_idempotent());
+
+        assert_eq!(told(Effect::Reads), (false, false, true));
+        assert_eq!(told(Effect::Creates), (true, false, false));
+        assert_eq!(told(Effect::Updates), (true, true, true));
+        assert_eq!(told(Effect::Deletes), (true, true, true));
+    }
 }

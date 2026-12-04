@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use crate::area::McpHolder;
 use crate::token::McpToken;
 
-/// A call of a tool that [writes](crate::Tool::writes), refused ones included.
+/// A call of a tool that does more than [read](crate::Effect::Reads), refused ones included.
 #[model]
 pub struct McpAction {
     /// Its key.

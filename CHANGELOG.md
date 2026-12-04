@@ -10,7 +10,8 @@ First release. The package grew inside an application and moved into a repositor
 
 ### Added
 
-- `POST /mcp`, an MCP endpoint over Streamable HTTP without sessions, for protocol versions 2026-07-28, 2025-11-25 and 2025-06-18, with `tools/list` and `tools/call`.
+- `POST /mcp`, an MCP endpoint over Streamable HTTP without sessions, for protocol versions 2026-07-28, 2025-11-25 and 2025-06-18, with `tools/list` and `tools/call`, each request checked by the rules of its version: the headers that mirror the body, the client's capabilities in `_meta`, the version in a header after `initialize`, and JSON-RPC's own errors for a body that isn't JSON. Results of 2026-07-28 name the application as the server and keep the tool list private to the token.
+- `Effect`, what a tool does (reads, creates, updates or deletes), which decides who sees it, whether it is logged, and what clients are told in `readOnlyHint`, `destructiveHint` and `idempotentHint`.
 - Personal tokens that act as their holder: limited to areas, optionally read-only, with an expiry, stored as SHA-256 hashes, at most 20 working ones per holder by default.
 - `McpHolder` for the application's users and any other kind of holder, `Tool` for the application's tools, `Area` for what a token may reach.
 - A log of every call that changes something, written in the same transaction, without secrets; `prune` to delete old entries, `record_from_browser` for changes made in the browser.

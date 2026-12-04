@@ -45,7 +45,7 @@ pub use token::{
     AREA_CLOSED, AREAS_REQUIRED, CONNECTED_WITHIN_MINUTES, Expiry, Issued, ListedToken, McpToken, NewToken,
     TOO_MANY_TOKENS, TokenLimit, has_tokens, issue, revoke_all_of, tokens_of,
 };
-pub use tool::{ARGUMENTS_UNREADABLE, Called, McpRequest, Tool, Tools, arguments};
+pub use tool::{ARGUMENTS_UNREADABLE, Called, Effect, McpRequest, Tool, Tools, arguments};
 #[cfg(feature = "ui")]
 pub use ui::assert_ui_current;
 

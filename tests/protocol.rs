@@ -9,10 +9,38 @@ use laravel_rust_mcp_access::{AreaState, McpAction, McpSettings, McpToken, Outco
 use serde_json::Value;
 
 const VERSION_META: &str = "io.modelcontextprotocol/protocolVersion";
+const CAPABILITIES_META: &str = "io.modelcontextprotocol/clientCapabilities";
 
-async fn rpc(app: &Application, token: &str, method: &str, params: Value) -> TestResponse {
+/// A request as a client of 2026-07-28 sends it: its version and capabilities in `_meta`, the version, method and
+/// tool mirrored in headers.
+async fn rpc(app: &Application, token: &str, method: &str, mut params: Value) -> TestResponse {
+    let mut meta = serde_json::Map::from_iter([
+        (VERSION_META.to_owned(), json!("2026-07-28")),
+        (CAPABILITIES_META.to_owned(), json!({})),
+    ]);
+    if let Some(Value::Object(own)) = params.get_mut("_meta").map(Value::take) {
+        meta.extend(own);
+    }
+    params["_meta"] = Value::Object(meta);
+    let mut request = app
+        .post("/mcp")
+        .header("authorization", format!("Bearer {token}"))
+        .header("mcp-protocol-version", "2026-07-28")
+        .header("mcp-method", method);
+    if let Some(name) = params["name"].as_str() {
+        request = request.header("mcp-name", name);
+    }
+
+    request
+        .json(json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }))
+        .await
+}
+
+/// A request as a client of 2025-11-25 sends it after `initialize`: its version in a header alone.
+async fn legacy(app: &Application, token: &str, method: &str, params: Value) -> TestResponse {
     app.post("/mcp")
         .header("authorization", format!("Bearer {token}"))
+        .header("mcp-protocol-version", "2025-11-25")
         .json(json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }))
         .await
 }
@@ -230,36 +258,35 @@ async fn an_area_switched_off_or_to_reading_keeps_its_tools_from_every_token(app
 async fn older_clients_begin_with_initialize_and_newer_ones_discover(app: Application) -> laravel::Result<()> {
     let token = User::named("Ada").await?.token(&["notes"], false).await?;
 
+    // `initialize` comes before the version is agreed, so without the header...
     for (asked, answered) in [
         ("2025-06-18", "2025-06-18"),
         ("2025-11-25", "2025-11-25"),
         ("1999-01-01", "2025-11-25"),
     ] {
-        let result = rpc(
-            &app,
-            &token,
-            "initialize",
-            json!({ "protocolVersion": asked, "capabilities": {} }),
-        )
-        .await
-        .assert_ok()
-        .json()["result"]
+        let result = app
+            .post("/mcp")
+            .header("authorization", format!("Bearer {token}"))
+            .json(json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": { "protocolVersion": asked, "capabilities": {} },
+            }))
+            .await
+            .assert_ok()
+            .json()["result"]
             .clone();
         assert_eq!(result["protocolVersion"], answered);
-        assert_eq!(result["serverInfo"]["name"], "laravel-rust-mcp-access");
+        assert_eq!(result["serverInfo"]["name"], laravel::config().app.name.as_str());
         assert!(result["capabilities"]["tools"].is_object());
         assert!(result.get("resultType").is_none());
     }
 
-    let meta = json!({ "_meta": { VERSION_META: "2026-07-28" } });
-    app.post("/mcp")
-        .header("authorization", format!("Bearer {token}"))
-        .header("mcp-method", "server/discover")
-        .json(json!({ "jsonrpc": "2.0", "id": 2, "method": "server/discover", "params": meta }))
+    rpc(&app, &token, "server/discover", json!({}))
         .await
         .assert_ok()
         .assert_json(json!({
-            "id": 2,
             "result": { "supportedVersions": ["2026-07-28", "2025-11-25", "2025-06-18"], "capabilities": { "tools": {} } },
         }));
 
@@ -270,37 +297,171 @@ async fn older_clients_begin_with_initialize_and_newer_ones_discover(app: Applic
         json!({ "_meta": { VERSION_META: "2030-01-01" } }),
     )
     .await;
-    response
-        .assert_status(400)
-        .assert_json(json!({ "error": { "code": -32022 } }));
+    response.assert_status(400).assert_json(json!({
+        "error": { "code": -32022, "data": { "supported": ["2026-07-28", "2025-11-25", "2025-06-18"], "requested": "2030-01-01" } },
+    }));
 
-    app.post("/mcp")
-        .header("authorization", format!("Bearer {token}"))
-        .header("mcp-method", "tools/list")
-        .json(json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": meta }))
-        .await
-        .assert_status(400)
-        .assert_json(json!({ "error": { "code": -32020 } }));
-    app.post("/mcp")
-        .header("authorization", format!("Bearer {token}"))
-        .header("mcp-name", "admin_users_count")
-        .json(json!({
-            "jsonrpc": "2.0",
-            "id": 4,
-            "method": "tools/call",
-            "params": { "name": "notes_list", "_meta": { VERSION_META: "2026-07-28" } },
-        }))
-        .await
-        .assert_status(400)
-        .assert_json(json!({ "error": { "code": -32020 } }));
-
-    rpc(&app, &token, "resources/list", json!(meta))
-        .await
-        .assert_status(404);
     rpc(&app, &token, "resources/list", json!({}))
+        .await
+        .assert_status(404)
+        .assert_json(json!({ "error": { "code": -32601 } }));
+    legacy(&app, &token, "resources/list", json!({}))
         .await
         .assert_ok()
         .assert_json(json!({ "error": { "code": -32601 } }));
+
+    Ok(())
+}
+
+/// A request of 2026-07-28 with its `_meta` but without headers: each test adds the ones it means.
+fn modern(app: &Application, token: &str, method: &str, mut params: Value) -> laravel::testing::TestRequest {
+    params["_meta"] = json!({ VERSION_META: "2026-07-28", CAPABILITIES_META: {} });
+    app.post("/mcp")
+        .header("authorization", format!("Bearer {token}"))
+        .json(json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }))
+}
+
+#[laravel::test(app = common::create)]
+async fn the_newest_version_needs_its_headers_to_say_what_the_body_says(app: Application) -> laravel::Result<()> {
+    let token = User::named("Ada").await?.token(&["notes"], false).await?;
+    let notes = json!({ "name": "notes_list" });
+    let mismatch = json!({ "jsonrpc": "2.0", "id": 1, "error": { "code": -32020 } });
+
+    for request in [
+        // The version: missing, or another than the body's...
+        modern(&app, &token, "ping", json!({})).header("mcp-method", "ping"),
+        modern(&app, &token, "ping", json!({}))
+            .header("mcp-protocol-version", "2025-06-18")
+            .header("mcp-method", "ping"),
+        // The method: missing, another, or twice...
+        modern(&app, &token, "ping", json!({})).header("mcp-protocol-version", "2026-07-28"),
+        modern(&app, &token, "tools/call", notes.clone())
+            .header("mcp-protocol-version", "2026-07-28")
+            .header("mcp-method", "tools/list")
+            .header("mcp-name", "notes_list"),
+        modern(&app, &token, "ping", json!({}))
+            .header("mcp-protocol-version", "2026-07-28")
+            .header("mcp-method", "ping")
+            .header("mcp-method", "tools/call"),
+        // The tool: missing, another, or encoded as another...
+        modern(&app, &token, "tools/call", notes.clone())
+            .header("mcp-protocol-version", "2026-07-28")
+            .header("mcp-method", "tools/call"),
+        modern(&app, &token, "tools/call", notes.clone())
+            .header("mcp-protocol-version", "2026-07-28")
+            .header("mcp-method", "tools/call")
+            .header("mcp-name", "admin_users_count"),
+        modern(&app, &token, "tools/call", notes.clone())
+            .header("mcp-protocol-version", "2026-07-28")
+            .header("mcp-method", "tools/call")
+            .header("mcp-name", "=?base64?bm90ZXNfYWRk?="),
+    ] {
+        request.await.assert_status(400).assert_json(mismatch.clone());
+    }
+
+    // A name sent encoded counts as the name...
+    modern(&app, &token, "tools/call", notes)
+        .header("mcp-protocol-version", "2026-07-28")
+        .header("mcp-method", "tools/call")
+        .header("mcp-name", "=?base64?bm90ZXNfbGlzdA==?=")
+        .await
+        .assert_ok()
+        .assert_json(json!({ "result": { "isError": false } }));
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn the_newest_version_needs_the_clients_capabilities_in_every_request(app: Application) -> laravel::Result<()> {
+    let token = User::named("Ada").await?.token(&["notes"], false).await?;
+    let sent = |meta: Value| {
+        app.post("/mcp")
+            .header("authorization", format!("Bearer {token}"))
+            .header("mcp-protocol-version", "2026-07-28")
+            .header("mcp-method", "tools/list")
+            .json(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": { "_meta": meta } }))
+    };
+
+    for meta in [
+        json!({ VERSION_META: "2026-07-28" }),
+        json!({ VERSION_META: "2026-07-28", CAPABILITIES_META: null }),
+        // The header names the newest version, which the body must name too...
+        json!({ CAPABILITIES_META: {} }),
+    ] {
+        sent(meta)
+            .await
+            .assert_status(400)
+            .assert_json(json!({ "error": { "code": -32602 } }));
+    }
+    sent(json!({ VERSION_META: "2026-07-28", CAPABILITIES_META: {} }))
+        .await
+        .assert_ok();
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn older_versions_name_their_version_in_a_header_after_initialize(app: Application) -> laravel::Result<()> {
+    let token = User::named("Ada").await?.token(&["notes"], false).await?;
+    let ping = |version: Option<&str>| {
+        let mut request = app.post("/mcp").header("authorization", format!("Bearer {token}"));
+        if let Some(version) = version {
+            request = request.header("mcp-protocol-version", version);
+        }
+        request.json(json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" }))
+    };
+
+    ping(None)
+        .await
+        .assert_status(400)
+        .assert_json(json!({ "error": { "code": -32020 } }));
+    ping(Some("1999-01-01")).await.assert_status(400).assert_json(json!({
+        "error": { "code": -32022, "data": { "requested": "1999-01-01" } },
+    }));
+    for version in ["2025-06-18", "2025-11-25"] {
+        ping(Some(version))
+            .await
+            .assert_ok()
+            .assert_json(json!({ "result": {} }));
+    }
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn the_newest_version_may_keep_the_tool_list_only_for_its_token(app: Application) -> laravel::Result<()> {
+    let token = User::named("Ada").await?.token(&["notes"], false).await?;
+
+    let tools = rpc(&app, &token, "tools/list", json!({})).await.json();
+    assert_eq!(tools["result"]["ttlMs"], 0);
+    assert_eq!(tools["result"]["cacheScope"], "private");
+
+    let older = legacy(&app, &token, "tools/list", json!({})).await.json();
+    assert!(older["result"]["tools"].is_array());
+    assert!(older["result"].get("ttlMs").is_none() && older["result"].get("cacheScope").is_none());
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn every_answer_of_the_newest_version_names_the_application(app: Application) -> laravel::Result<()> {
+    let token = User::named("Ada").await?.token(&["notes"], false).await?;
+    let server = json!({ "name": laravel::config().app.name, "version": env!("CARGO_PKG_VERSION") });
+
+    for (method, params) in [
+        ("ping", json!({})),
+        ("server/discover", json!({})),
+        ("tools/list", json!({})),
+        ("tools/call", json!({ "name": "notes_list" })),
+    ] {
+        let answer = rpc(&app, &token, method, params).await.json();
+        assert_eq!(
+            answer["result"]["_meta"]["io.modelcontextprotocol/serverInfo"], server,
+            "{method}"
+        );
+    }
+    let older = legacy(&app, &token, "ping", json!({})).await.json();
+    assert!(older["result"].get("_meta").is_none());
 
     Ok(())
 }
@@ -327,17 +488,14 @@ async fn what_isnt_a_single_request_gets_the_protocols_answer(app: Application) 
             .assert_status(400)
             .assert_json(json!({ "id": null, "error": { "code": -32600 } }));
     }
-    authorized(app.post("/mcp"))
-        .header("content-type", "application/json")
-        .body("{not json")
-        .await
-        .assert_status(400);
-    authorized(app.post("/mcp"))
-        .header("content-type", "text/plain")
-        .body("{not json")
-        .await
-        .assert_status(400)
-        .assert_json(json!({ "error": { "code": -32700 } }));
+    for content_type in ["application/json", "text/plain"] {
+        authorized(app.post("/mcp"))
+            .header("content-type", content_type)
+            .body("{not json")
+            .await
+            .assert_status(400)
+            .assert_json(json!({ "jsonrpc": "2.0", "id": null, "error": { "code": -32700 } }));
+    }
     authorized(app.post("/mcp"))
         .header("origin", "https://elsewhere.example")
         .json(json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" }))
@@ -386,12 +544,17 @@ async fn a_token_sees_only_the_tools_of_its_areas_that_its_user_may_use(app: App
         Some(&json!("[notes.list] Your notes."))
     );
     assert_eq!(
-        tools.pointer("/result/tools/0/annotations/readOnlyHint"),
-        Some(&json!(true))
+        tools.pointer("/result/tools/0/annotations"),
+        Some(
+            &json!({ "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false })
+        )
     );
     assert_eq!(
-        tools.pointer("/result/tools/1/annotations/readOnlyHint"),
-        Some(&json!(false))
+        tools.pointer("/result/tools/1/annotations"),
+        Some(
+            &json!({ "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false })
+        ),
+        "adding a note adds another each time and overwrites nothing"
     );
     assert_eq!(
         tools.pointer("/result/tools/1/inputSchema/required"),
@@ -511,9 +674,15 @@ async fn the_client_is_noted_as_it_introduces_itself(app: Application) -> larave
     let id: i64 = token.split('_').nth(1).unwrap().parse()?;
     let client = async || McpToken::find_or_fail(id).await.map(|token| token.last_client);
     let sent = |agent: &str, params: Value| {
+        let version = params.pointer(&format!("/_meta/{}", VERSION_META.replace('/', "~1")));
         app.post("/mcp")
             .header("authorization", format!("Bearer {token}"))
             .header("user-agent", agent)
+            .header(
+                "mcp-protocol-version",
+                version.and_then(Value::as_str).unwrap_or("2025-11-25"),
+            )
+            .header("mcp-method", "ping")
             .json(json!({ "jsonrpc": "2.0", "id": 1, "method": "ping", "params": params }))
     };
 
@@ -522,7 +691,7 @@ async fn the_client_is_noted_as_it_introduces_itself(app: Application) -> larave
     assert_eq!(client().await?.as_deref(), Some("curl/8.5.0"));
 
     // ...which the name it gives in `initialize` replaces at once, though it was used within the minute...
-    rpc(
+    legacy(
         &app,
         &token,
         "initialize",
@@ -544,6 +713,7 @@ async fn the_client_is_noted_as_it_introduces_itself(app: Application) -> larave
         "node",
         json!({ "_meta": {
             VERSION_META: "2026-07-28",
+            CAPABILITIES_META: {},
             "io.modelcontextprotocol/clientInfo": { "name": long },
         } }),
     )
@@ -558,6 +728,7 @@ async fn the_client_is_noted_as_it_introduces_itself(app: Application) -> larave
         "node",
         json!({ "_meta": {
             VERSION_META: "2026-07-28",
+            CAPABILITIES_META: {},
             "io.modelcontextprotocol/clientInfo": { "name": "\u{202E}evil\u{200B}-code\u{2066}\u{FEFF}\u{E0041}" },
         } }),
     )
@@ -616,6 +787,7 @@ async fn the_applications_own_pages_may_call(app: Application) -> laravel::Resul
     app.post("/mcp")
         .header("authorization", format!("Bearer {token}"))
         .header("origin", laravel::url::to("/").trim_end_matches('/'))
+        .header("mcp-protocol-version", "2025-11-25")
         .json(json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" }))
         .await
         .assert_ok();
