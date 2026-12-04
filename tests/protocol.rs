@@ -604,6 +604,24 @@ async fn a_token_makes_at_most_50_requests_a_minute_and_learns_when_to_go_on(app
 }
 
 #[laravel::test(app = common::create)]
+async fn a_holders_tokens_share_one_limit_and_others_keep_their_own(app: Application) -> laravel::Result<()> {
+    let ada = User::named("Ada").await?;
+    let laptop = ada.token(&["notes"], false).await?;
+    let phone = ada.token(&["notes"], false).await?;
+    let grace = User::named("Grace").await?.token(&["notes"], false).await?;
+    app.freeze_time();
+
+    for token in [&laptop, &phone].into_iter().cycle().take(50) {
+        rpc(&app, token, "ping", json!({})).await.assert_ok();
+    }
+
+    rpc(&app, &phone, "ping", json!({})).await.assert_status(429);
+    rpc(&app, &grace, "ping", json!({})).await.assert_ok();
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
 async fn pruning_deletes_only_older_entries(app: Application) -> laravel::Result<()> {
     let token = User::named("Ada").await?.token(&["notes"], false).await?;
     call(&app, &token, "notes_add", json!({ "body": "Milk" })).await;
