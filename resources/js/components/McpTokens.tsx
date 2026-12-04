@@ -239,24 +239,29 @@ export function McpTokenList({
             showFrom: 'lg',
             cell: (token) => (token.expires_at ? date(token.expires_at) : t('mcp.tokens.never_expires')),
         },
-        {
-            id: 'revoke',
-            header: t('mcp.tokens.columns.revoke'),
-            hideable: false,
-            className: 'text-right',
-            cell: (token) =>
-                token.revoke && (
-                    <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        aria-label={t('mcp.tokens.revoke_label', { name: token.name })}
-                        onClick={() => setRevoking(token)}
-                    >
-                        {t('mcp.tokens.revoke')}
-                    </Button>
-                ),
-        },
+        // Without a token to revoke, as for whoever may only look, the column would stand empty...
+        ...(tokens.some((token) => token.revoke)
+            ? [
+                  {
+                      id: 'revoke',
+                      header: t('mcp.tokens.columns.revoke'),
+                      hideable: false,
+                      className: 'text-right',
+                      cell: (token: McpToken) =>
+                          token.revoke && (
+                              <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  aria-label={t('mcp.tokens.revoke_label', { name: token.name })}
+                                  onClick={() => setRevoking(token)}
+                              >
+                                  {t('mcp.tokens.revoke')}
+                              </Button>
+                          ),
+                  },
+              ]
+            : []),
     ];
 
     return (

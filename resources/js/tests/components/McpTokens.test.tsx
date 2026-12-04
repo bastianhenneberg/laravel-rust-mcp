@@ -1,5 +1,5 @@
 import { router, usePage } from '@inertiajs/react';
-import { render, screen, within } from '@testing-library/react';
+import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vite-plus/test';
 
@@ -67,6 +67,15 @@ describe.each(['de', 'en'])('MCP tokens (%s)', (locale) => {
 
         render(<McpTokenList tokens={[]} />, { wrapper: Ui });
         expect(screen.getByText(t('empty'))).toBeTruthy();
+    });
+
+    it('leaves out the revoking column where no token can be revoked', () => {
+        render(<McpTokenList tokens={[{ ...token, revoke: null }]} />, { wrapper: Ui });
+        expect(screen.queryByRole('columnheader', { name: t('columns.revoke') })).toBeNull();
+        cleanup();
+
+        render(<McpTokenList tokens={[token, { ...token, id: 2, revoke: null }]} />, { wrapper: Ui });
+        expect(screen.getByRole('columnheader', { name: t('columns.revoke') })).toBeTruthy();
     });
 
     it('shows whose token it is, its client and that it is connected, and no revoking for whoever may only look', () => {
