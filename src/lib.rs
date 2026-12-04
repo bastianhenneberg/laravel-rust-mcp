@@ -35,6 +35,8 @@ pub use token::{
 };
 pub use tool::{ARGUMENTS_UNREADABLE, Called, McpRequest, Tool, Tools, arguments};
 
+laravel::db::migrations!(fn migrations = "database/migrations");
+
 /// Registers the package's tables, the application's [areas](Area) and its [tools](Tool) for users of type `U`;
 /// add it in the app's `with_providers`.
 pub struct McpServiceProvider<U: McpHolder + 'static> {
@@ -79,7 +81,7 @@ impl<U: McpHolder + 'static> std::fmt::Debug for McpServiceProvider<U> {
 
 impl<U: McpHolder + 'static> ServiceProvider for McpServiceProvider<U> {
     fn register(&self, app: &mut Registrar) {
-        app.migrations().add(laravel::db::migrations!("database/migrations"));
+        app.migrations().add(migrations());
         app.instance(self.areas.clone());
         app.instance(self.tools.clone());
         app.instance(self.secrets.clone());

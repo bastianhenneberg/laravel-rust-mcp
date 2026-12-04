@@ -11,6 +11,8 @@ use laravel_rust_mcp::{
 };
 use serde_json::Value;
 
+laravel::db::migrations!(fn migrations = "tests/migrations");
+
 pub const NOTES: Area = Area::new("notes", "Notes");
 pub const ADMIN: Area = Area::new("admin", "Administration").opt_in();
 
@@ -212,7 +214,7 @@ impl Tool<User> for CountUsers {
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
-        .with_migrations(laravel::db::migrations!("tests/migrations"))
+        .with_migrations(migrations())
         .with_auth(|auth, _| {
             auth.session::<model::Users<User>>();
         })
