@@ -2,7 +2,10 @@ import { Link } from '@inertiajs/react';
 import { Fragment, type ReactNode } from 'react';
 
 import { type MessageKey, useTranslation } from '../i18n';
-import { type McpTableColumn, type McpTableProps, useComponents } from '../ui';
+import { Badge } from '@/components/ui/badge';
+
+import { FormSection } from '../frame';
+import { type McpTableColumn, type McpTableProps, useDataTable } from '../ui';
 
 type Outcome = 'done' | 'invalid' | 'denied' | 'failed';
 
@@ -49,7 +52,6 @@ function breakable(name: string) {
 
 /** The user's own last actions, for their profile. */
 export function McpActionsSection({ actions }: { actions: McpActionEntry[] }) {
-    const { FormSection } = useComponents();
     const { t } = useTranslation();
 
     return (
@@ -76,7 +78,7 @@ export function McpActionLog({
     pages?: McpTableProps<McpActionEntry>['pages'];
     filters?: ReactNode;
 }) {
-    const { Badge, DataTable } = useComponents();
+    const DataTable = useDataTable();
     const { t, locale } = useTranslation();
     const when = (at: string) => new Date(at).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' });
 

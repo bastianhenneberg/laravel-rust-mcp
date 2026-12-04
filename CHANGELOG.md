@@ -1,0 +1,20 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
+[Semantic Versioning](https://semver.org/).
+
+## 0.1.0 – Unreleased
+
+First release. The package grew inside an application and moved into a repository of its own.
+
+### Added
+
+- `POST /mcp`, an MCP endpoint over Streamable HTTP without sessions, for protocol versions 2026-07-28, 2025-11-25 and 2025-06-18, with `tools/list` and `tools/call`.
+- Personal tokens that act as their holder: limited to areas, optionally read-only, with an expiry, stored as SHA-256 hashes, at most 20 working ones per holder by default.
+- `McpHolder` for the application's users and any other kind of holder, `Tool` for the application's tools, `Area` for what a token may reach.
+- A log of every call that changes something, written in the same transaction, without secrets; `prune` to delete old entries, `record_from_browser` for changes made in the browser.
+- Switches for the installation, `McpSettings` under the feature flag `mcp`: MCP as a whole, and each area on, reading only or off.
+- `admin_routes`, the settings at `/mcp/settings`, answering JSON, and with the `ui` feature an Inertia page, written into the application with `laravel mcp:ui` and checked with `assert_ui_current`. The pages and components use the application's shadcn/ui components and its table, handed in with `McpUi`.
+- Console commands: `mcp:issue-token`, `mcp:tokens`, `mcp:revoke-token`, `mcp:log`, `mcp:enable` and `mcp:disable`.
+- `menu()`, the package's pages as data for the application's menu.

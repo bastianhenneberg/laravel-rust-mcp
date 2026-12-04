@@ -3,8 +3,8 @@ import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vite-plus/test';
 
-import { type McpSection, McpTokenList, McpTokensSection } from '../../components/McpTokens';
-import { type MessageKey, messages } from '../../i18n';
+import { type McpSection, McpTokenList, McpTokensSection } from '../../vendor/mcp/components/McpTokens';
+import { type MessageKey, messages } from '../../vendor/mcp/i18n';
 import { Ui } from '../ui';
 
 const post = vi.spyOn(router, 'post');

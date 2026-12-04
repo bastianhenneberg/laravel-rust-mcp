@@ -1,0 +1,238 @@
+# Laravel Rust MCP
+
+MCP für Anwendungen mit [Laravel for Rust](https://laravel.com/rust/docs): Clients wie Claude Code melden sich mit einem persönlichen Token an und handeln als dessen Benutzer. Ein Token tut nie mehr als sein Benutzer, erreicht nur die Bereiche, die sein Inhaber gewählt hat, und jeder Aufruf, der etwas ändert, steht im Protokoll.
+
+Das ist ein Community-Paket. Laravel stellt es nicht her, pflegt es nicht und empfiehlt es nicht. English: [README.md](https://github.com/bastianhenneberg/laravel-rust-mcp/blob/main/README.md).
+
+```rust,ignore
+use laravel_rust_mcp::{Area, McpServiceProvider};
+
+pub const NOTES: Area = Area::new("notes", "Notes");
+
+providers.add(McpServiceProvider::new([NOTES], tools()));
+routing.api(laravel_rust_mcp::routes::<User>).api_prefix("");
+```
+
+- **Ein Token ist sein Benutzer.** Es erreicht nur die Bereiche, die sein Inhaber gewählt hat, und dort nur, was der Benutzer selbst darf. Das entscheidet deine Anwendung mit ihren eigenen Rechten.
+- **Sichere Tokens.** Gespeichert als SHA-256, in konstanter Zeit verglichen, mit Ablauf, auf Wunsch nur zum Lesen, höchstens 20 wirksame je Inhaber.
+- **Werkzeuge sind deine Seiten.** Jedes Werkzeug tut, was eine Seite deiner Anwendung tut, mit demselben Code und derselben Policy.
+- **Alles, was sich ändert, steht im Protokoll,** in derselben Transaktion, ohne Passwörter, Schlüssel und andere Geheimnisse.
+- **Schalter für die Installation.** MCP als Ganzes und jeder Bereich an, nur lesen oder aus, auf der Einstellungsseite des Pakets, als JSON oder in der Konsole.
+
+## Voraussetzungen
+
+- Rust 1.99 oder neuer
+- `laravel-rust` 0.2 mit einem Datenbanktreiber und die Tabelle `features` (`laravel::feature::table!()`), in der die Schalter liegen
+- Eine Tabelle `users`, oder was sonst deine Tokens hält. Die Tests laufen auf PostgreSQL.
+
+| Feature | Standard | Was es tut |
+| --- | --- | --- |
+| `ui` | nein | Die Einstellungsseite, mit Inertia gerendert, und `laravel mcp:ui`. Ohne es antworten dieselben Routen mit JSON. |
+
+## 1. Installieren
+
+```sh
+cargo add laravel-rust-mcp                # Endpunkt, Tokens, Protokoll und JSON-Routen
+cargo add laravel-rust-mcp --features ui  # mit den Seiten
+```
+
+Mit `ui` danach `laravel mcp:ui` ausführen: Der Befehl schreibt die Seiten nach `resources/js` (siehe [Seiten](#seiten)).
+
+Die Seiten bauen auf den [shadcn/ui](https://ui.shadcn.com)-Komponenten deiner Anwendung auf: `badge`, `button`, `checkbox`, `dialog`, `field`, `input`, `label`, `radio-group` und `switch`. Fehlt eine, schreibt der Befehl nichts und nennt die, die du hinzufügen musst:
+
+```sh
+npx shadcn@latest add badge button checkbox dialog field input label radio-group switch
+```
+
+## 2. Provider registrieren
+
+Deklariere die Bereiche, auf die ein Token beschränkt werden kann, in der Reihenfolge deiner Seiten, und gib sie mit deinen Werkzeugen dem Provider:
+
+```rust,ignore
+use laravel_rust_mcp::{Area, McpServiceProvider};
+
+pub const NOTES: Area = Area::new("notes", "Notes");
+// Diesen erreicht ein Token nur, wenn sein Inhaber ihn ankreuzt...
+pub const ADMIN: Area = Area::new("admin", "Administration").opt_in();
+
+Application::configure()
+    .with_providers(|providers| {
+        providers.add(McpServiceProvider::new([NOTES, ADMIN], tools()));
+    })
+```
+
+Die Beschriftungen dürfen Schlüssel deiner Übersetzungen sein. `secret_fields(["iban"])` hält weitere Felder aus dem Protokoll, `max_tokens_per_holder(5)` ändert die Grenze von 20.
+
+## 3. Migrieren
+
+```sh
+laravel migrate
+```
+
+Das legt `mcp_tokens` und `mcp_actions` an.
+
+## 4. Benutzer anbinden
+
+Implementiere `McpHolder` für den, der Tokens hält, meist dein Benutzermodell:
+
+```rust,ignore
+use laravel_rust_mcp::{Area, McpHolder, USER};
+
+impl McpHolder for User {
+    async fn mcp_holder(kind: &str, id: i64) -> laravel::Result<Option<Self>> {
+        if kind != USER {
+            return Ok(None);
+        }
+
+        User::query().find(id).await
+    }
+
+    fn mcp_holder_id(&self) -> i64 {
+        self.id
+    }
+
+    fn holder_name(&self) -> String {
+        self.name.clone()
+    }
+
+    // Bei jeder Anfrage geprüft: Was den Benutzer aus dem Browser aussperrt, sperrt auch seine Tokens aus.
+    fn may_use_mcp(&self) -> impl Future<Output = laravel::Result<bool>> + Send {
+        std::future::ready(Ok(self.is_active))
+    }
+
+    fn reaches(&self, area: &Area) -> impl Future<Output = laravel::Result<bool>> + Send {
+        std::future::ready(Ok(*area != ADMIN || self.is_admin))
+    }
+}
+```
+
+`speaking`, `translate` und `translate_errors` sind freiwillig: Sie führen eine Anfrage in der Sprache des Benutzers aus und übersetzen die Texte des Pakets (Schlüssel wie `mcp.not_found`) und die Meldungen der Validierung.
+
+Tokens und Protokolleinträge halten Art und Schlüssel des Inhabers statt eines Fremdschlüssels, damit das Protokoll lesbar bleibt, wenn ein Konto weg ist. Lösche die Tokens eines Kontos mit ihm: Rufe `revoke_all_of(USER, &ids)` überall auf, wo Konten gelöscht werden.
+
+Benutzer müssen nicht die einzigen Inhaber sein. Eine andere Art, etwa ein Dienstkonto, das nur über Tokens arbeitet, implementiert `McpHolder` ebenfalls, mit eigenem `holder_kind` und einem `mcp_holder`, der nur für diese Art antwortet. Ein Enum über beide Arten, das `McpHolder` implementiert, indem es fragt, welche es ist, ist dann das, womit Endpunkt und Werkzeuge arbeiten (`routes::<Actor>`, `Tool<Actor>`).
+
+## 5. Was nur deine Anwendung weiß
+
+Deine Werkzeuge, und wer sich um MCP kümmern darf. Hänge den Endpunkt zu den API-Routen, die keine Sitzung halten und kein CSRF-Token prüfen, und die Einstellungen unter das Präfix und hinter die Prüfung deiner Wahl:
+
+```rust,ignore
+.with_routing(|routing, _| {
+    routing.api(laravel_rust_mcp::routes::<User>).api_prefix("");
+    routing.web(|route| {
+        route
+            .prefix("/admin")
+            .middleware(ensure_super_admin)
+            .group(laravel_rust_mcp::admin_routes);
+    });
+})
+```
+
+## 6. Einschalten
+
+MCP ist von Anfang an an. Die Schalter liegen im Feature-Speicher unter dem Flag `mcp`, als `McpSettings`: MCP als Ganzes, aus antwortet der Endpunkt mit `404`, und jeder Bereich an, nur lesen oder aus. Die Tokens bleiben, was auch geschaltet ist, und wirken wieder, sobald zurückgeschaltet ist. Die Einstellungsseite liegt nicht hinter diesem Schalter, sie kann MCP also immer wieder einschalten.
+
+```sh
+laravel mcp:disable
+laravel mcp:enable
+```
+
+`laravel_rust_mcp::menu()` liefert die Seiten des Pakets für dein Menü, mit Textschlüssel, Link und Flag. Zeige sie jedem, der die Prüfung besteht, hinter die du `admin_routes` gehängt hast.
+
+## Seiten
+
+Mit dem Feature `ui` kommen die Seiten mit der Crate. Führe `laravel mcp:ui` nach der Installation und nach jedem Update aus: Der Befehl schreibt sie nach `resources/js/pages/vendor/mcp` und `resources/js/vendor/mcp`, ersetzt, was eine frühere Version dort geschrieben hat, und Vite baut sie mit deinen eigenen Seiten. Checke die Dateien ein.
+
+Damit kein Update unbemerkt bleibt, schreib einen Test:
+
+```rust,ignore
+#[test]
+fn the_pages_of_the_packages_are_current() {
+    laravel_rust_mcp::assert_ui_current("resources/js");
+}
+```
+
+Solange die Kopie nicht zur Crate passt, scheitert er mit einer Meldung, die die Dateien nennt und mit ``Run `laravel mcp:ui`.`` endet.
+
+Die Seiten importieren die Komponenten von shadcn/ui aus `@/components/ui`, wo shadcn sie in jeder Anwendung ablegt, und bringen Seitenkopf, Formularabschnitte und Dialoge selbst mit. Ihre Listen zeichnet die Tabelle deiner Anwendung, damit sie aussehen wie alle deine Listen: Rendere die Seiten und Komponenten des Pakets in `McpUi` und gib ihm deine Tabelle.
+
+```tsx
+import { McpUi } from '@/vendor/mcp/ui';
+
+<McpUi DataTable={DataTable}>{page}</McpUi>
+```
+
+`DataTable` bekommt `McpTableProps` aus derselben Datei: Spalten, Zeilen, eine Beschriftung, den Text für keine Zeilen, und mit `query` und `pages` sortiert, filtert und blättert der Server die Liste. Außerdem brauchen die Seiten `react` 19 und `@inertiajs/react` 3.
+
+Neben der Einstellungsseite hat `vendor/mcp/components/McpTokens` den `McpTokensSection`, die eigenen Tokens eines Benutzers mit einem Dialog für ein neues und dem neuen, einmal gezeigt, und `McpTokenList` für die Liste eines Administrators. `vendor/mcp/components/McpActions` hat `McpActionLog`, das Protokoll dessen, was Tokens getan haben, und `McpActionsSection`, die letzten eigenen Einträge eines Benutzers. Das Paket bringt seine Texte auf Deutsch und Englisch mit (`vendor/mcp/i18n`); jeden Text kannst du unter demselben Schlüssel in den Übersetzungen überschreiben, die deine Seiten teilen.
+
+## Der Endpunkt
+
+`POST /mcp` spricht Streamable HTTP ohne Sitzungen und antwortet immer mit JSON: Protokollversion 2026-07-28 (`server/discover`, die Version im `_meta` jeder Anfrage, die Header `Mcp-Method` und `Mcp-Name` gegen den Body geprüft), dazu 2025-11-25 und 2025-06-18 über `initialize`. Er bietet `tools/list` und `tools/call`.
+
+- Ein fehlendes, falsches oder abgelaufenes Token, oder ein Benutzer, der MCP nicht mehr nutzen darf, bekommt `401` mit `WWW-Authenticate: Bearer realm="mcp"`, gleich aus jedem Grund. Fehlversuche sind auf 30 je Minute und Adresse begrenzt.
+- Ein Token stellt bis zu 50 Anfragen je Minute, notfalls die ganze Minute auf einmal; darüber bekommt es `429` mit `Retry-After`, den Sekunden, bis es weitergehen darf. Bodies sind auf 256 KB begrenzt, und die Anfrage eines Browsers von einem anderen Ursprung bekommt `403`.
+- Ein Werkzeug, das das Token nicht nutzen darf, antwortet genau wie eines, das es nicht gibt.
+
+## Werkzeuge
+
+Ein Werkzeug implementiert `Tool<User>`: seinen Namen (`bereich_aktion`), seinen Bereich, ob es schreibt, eine Beschreibung in der Sprache des Benutzers, das JSON Schema seiner Argumente und `call`. Prüfe dieselbe Policy wie der Handler der Seite, bevor du die Argumente liest, und lies sie dann mit `arguments::<T>()`, das die Regeln von `T` anwendet wie ein Formular (Regeln, die eine Anfrage brauchen, etwa `current_password`, laufen nicht). Fehler werden zur Antwort an den Client: `404` als „nicht gefunden“, `403` als fehlendes Recht, `InvalidInput` als Meldungen je Feld, alles andere als interner Fehler, der gemeldet und nicht gezeigt wird.
+
+`call` bekommt auch die Anfrage, mit der der Aufruf kam, als `McpRequest`. Sein `extract::<T>()` liefert, was ein Handler als Parameter vom Typ `T` bekäme, etwa `Passwords<User>`, um einen Link zu schicken.
+
+## Das Protokoll
+
+Ein Werkzeug, das schreibt, läuft in einer Transaktion zusammen mit seinem Eintrag in `mcp_actions` (`McpAction`), und ein Aufruf, der scheitert, wird nach dem Rollback protokolliert. Der Eintrag behält nur die Argumente, die das Schema des Werkzeugs deklariert, ohne Geheimnisse, nach Rails' `filter_parameters` und dem OWASP Logging Cheat Sheet. Ein Feld ist geheim, gleich in welcher Schreibung, wenn sein Name `passw`, `passphrase`, `secret`, `token`, `crypt`, `credential`, `authorization`, `bearer`, `cookie` oder `certificate` enthält; wenn eines seiner Wörter `pwd`, `apikey`, `otp`, `totp`, `pin`, `jwt`, `salt`, `ssn`, `cvv`, `cvc`, `sid`, `dsn` oder `mnemonic` ist; wenn es auf das Wort `key` oder `code` endet (`api_key`, `privateKey`, `recovery_codes`), aber nicht nach einem Wort wie `primary`, `sort`, `zip` oder `status`; oder wenn es eine Sitzung nennt (`session`, `session_id`, aber nicht `session_count`). Seine Texte und Zahlen werden zu `[removed]`, auch verschachtelte, während `true`, `false` und `null` bleiben, damit ein Schalter wie `password_reset` noch zu sehen ist. Lange Texte werden gekürzt, alles über 4 KB durch seine Größe ersetzt. Rufe `prune(before)` aus einer geplanten Aufgabe auf, um die Einträge vor `before` zu löschen; einer von genau dann bleibt.
+
+Eine Änderung, die ein Mensch im Browser an einem Inhaber vornimmt, der nur über Tokens arbeitet, gehört ins selbe Protokoll, damit es die ganze Geschichte dieses Inhabers erzählt: `record_from_browser(&me, &holder, "service_accounts_update", arguments)` schreibt einen Eintrag mit der Quelle `Web`, ohne Token und mit `me` unter `by` in seinen Argumenten.
+
+## Tokens
+
+`issue(&user, NewToken { .. })` macht ein Token und gibt es einmal im Klartext zurück, als `cm_<id>_<geheimnis>`. Stelle vorher fest, dass der Fragende der Benutzer ist, etwa mit seinem Passwort. Die Fehler von `issue` sind die Texte `AREAS_REQUIRED`, `AREA_CLOSED` und `TOO_MANY_TOKENS`; übersetze sie über diese Texte. `tokens_of(&user)` listet die Tokens eines Benutzers, und `ListedToken` ist ein Token, wie eine Seite es zeigt, mit der URL, die es widerruft.
+
+## Die Routen
+
+| Methode | Pfad | Mit `ui` | Als JSON |
+| --- | --- | --- | --- |
+| POST | `/mcp` | – | der Endpunkt, unter den API-Routen |
+| GET | `/mcp/settings` | die Einstellungsseite | die Schalter und jeder Bereich mit seinem Zustand |
+| PUT | `/mcp/settings` | zurück zur Seite | die Schalter, wie gespeichert |
+
+`/mcp/settings` nimmt `{ "enabled": true, "areas": { "notes": "read_only" } }`; ein nicht genannter Bereich ist an, ein Name, den kein Bereich hat, wird übergangen. Ein Client, der JSON verlangt (`Accept: application/json`), bekommt immer JSON.
+
+## Konsole
+
+| Befehl | Was er tut |
+| --- | --- |
+| `laravel mcp:issue-token <benutzer> <name> --area <bereich>… [--expires month\|quarter\|year\|never] [--read-only]` | Gibt einem Benutzer ein Token und zeigt es einmal. |
+| `laravel mcp:tokens [--user <benutzer>]` | Listet die Tokens, das neueste zuerst. |
+| `laravel mcp:revoke-token <id>` | Widerruft ein Token. |
+| `laravel mcp:log [--limit <n>]` | Zeigt die letzten Einträge des Protokolls. |
+| `laravel mcp:enable` / `laravel mcp:disable` | Schaltet MCP an oder aus. |
+| `laravel mcp:ui` | Schreibt die Seiten nach `resources/js` (mit `ui`). |
+
+Ein Token aus der Konsole erreicht nicht mehr, als sein Benutzer darf, wie eines von einer Seite.
+
+## Aktualisieren
+
+Nach `cargo update` mit `ui` `laravel mcp:ui` ausführen, damit die Seiten in `resources/js` zur neuen Version passen; `assert_ui_current` scheitert, bis das geschehen ist.
+
+## Grenzen
+
+- **Eine weiche Token-Grenze.** Zählen und Anlegen nehmen keine Sperre, zwei Anfragen im selben Moment können also eines über der Grenze enden lassen. Sie soll verhindern, dass sich Tokens ansammeln, nicht genau zählen.
+- **Keine Sitzungen, keine Benachrichtigungen.** Der Endpunkt beantwortet jede Anfrage für sich; ungefragt schickt er nichts.
+
+## Entwickeln
+
+```sh
+cargo clippy --all-targets --all-features --locked -- -D warnings
+cargo test --all-features --locked             # braucht PostgreSQL unter DATABASE_URL
+cargo test --no-default-features --locked      # ohne die Seiten
+cargo deny check
+scripts/rust-like-ci.sh                        # die Rust-Jobs der CI mit deren Rust-Versionen, in Docker, mit eigenem PostgreSQL
+npm ci && npm run types:check && npm run check && npm test   # die Seiten, gegen Platzhalter für shadcn/ui
+```
+
+## Lizenz
+
+MIT. Siehe `LICENSE`.

@@ -34,6 +34,21 @@ const en = {
     'mcp.tokens.copy': 'Copy token',
     'mcp.tokens.command_hint': 'To connect Claude Code, run this in a terminal:',
     'mcp.tokens.copy_command': 'Copy command',
+    'mcp.tokens.copied': 'Copied.',
+    'mcp.settings.title': 'MCP',
+    'mcp.settings.hint':
+        'Whether people may work in this installation through an MCP client such as Claude Code, and how far.',
+    'mcp.settings.section': 'Access via MCP',
+    'mcp.settings.section_hint':
+        'Switched off, the endpoint is gone and no token works. Tokens are kept and work again once it is back on.',
+    'mcp.settings.enabled': 'Allow MCP access',
+    'mcp.settings.areas': 'Areas',
+    'mcp.settings.areas_hint':
+        'Per area: fully on, only reading, or off. No token reaches further than its owner may, whatever is set here.',
+    'mcp.settings.states.on': 'On',
+    'mcp.settings.states.read_only': 'Read only',
+    'mcp.settings.states.off': 'Off',
+    'mcp.settings.saved': 'MCP settings saved.',
     'mcp.tokens.done': 'Done',
     'mcp.tokens.never_used': 'Never used',
     'mcp.tokens.columns.holder': 'Account',
@@ -100,6 +115,21 @@ const de: Record<MessageKey, string> = {
     'mcp.tokens.copy': 'Token kopieren',
     'mcp.tokens.command_hint': 'Um Claude Code zu verbinden, führe das in einem Terminal aus:',
     'mcp.tokens.copy_command': 'Befehl kopieren',
+    'mcp.tokens.copied': 'Kopiert.',
+    'mcp.settings.title': 'MCP',
+    'mcp.settings.hint':
+        'Ob man in dieser Installation über einen MCP-Client wie Claude Code arbeiten darf, und wie weit.',
+    'mcp.settings.section': 'Zugang über MCP',
+    'mcp.settings.section_hint':
+        'Abgeschaltet ist der Zugang weg und kein Token wirkt. Die Tokens bleiben und wirken wieder, sobald er an ist.',
+    'mcp.settings.enabled': 'MCP-Zugang erlauben',
+    'mcp.settings.areas': 'Bereiche',
+    'mcp.settings.areas_hint':
+        'Je Bereich: ganz an, nur lesen oder aus. Kein Token reicht weiter als sein Inhaber, egal was hier steht.',
+    'mcp.settings.states.on': 'An',
+    'mcp.settings.states.read_only': 'Nur lesen',
+    'mcp.settings.states.off': 'Aus',
+    'mcp.settings.saved': 'MCP-Einstellungen gespeichert.',
     'mcp.tokens.done': 'Fertig',
     'mcp.tokens.never_used': 'Noch nie benutzt',
     'mcp.tokens.columns.holder': 'Konto',

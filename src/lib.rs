@@ -11,13 +11,17 @@
     clippy::must_use_candidate
 )]
 
+mod administration;
 mod area;
 mod audit;
 mod commands;
+mod menu;
 mod server;
 mod settings;
 mod token;
 mod tool;
+#[cfg(feature = "ui")]
+mod ui;
 
 use std::marker::PhantomData;
 use std::sync::Arc;
@@ -27,14 +31,18 @@ use laravel::foundation::ServiceProvider;
 use laravel::http::middleware::LimitBody;
 use laravel::prelude::*;
 
+pub use administration::SwitchedSettings;
 pub use area::{Area, Areas, McpHolder, OfferedArea, USER};
 pub use audit::{McpAction, Outcome, SecretFields, Source, prune, record_from_browser};
+pub use menu::{MenuItem, menu};
 pub use settings::{AreaState, McpSettings};
 pub use token::{
     AREA_CLOSED, AREAS_REQUIRED, CONNECTED_WITHIN_MINUTES, Expiry, Issued, ListedToken, McpToken, NewToken,
     TOO_MANY_TOKENS, TokenLimit, has_tokens, issue, revoke_all_of, tokens_of,
 };
 pub use tool::{ARGUMENTS_UNREADABLE, Called, McpRequest, Tool, Tools, arguments};
+#[cfg(feature = "ui")]
+pub use ui::assert_ui_current;
 
 laravel::db::migrations!(fn migrations = "database/migrations");
 
@@ -112,4 +120,22 @@ pub fn routes<U: McpHolder + 'static>(route: &mut Router) {
     route
         .post("/mcp", server::serve::<U>)
         .middleware(LimitBody::bytes(256 * 1024));
+}
+
+/// The routes for whoever looks after MCP: the settings page, `/mcp/settings`, which switches MCP and its areas.
+///
+/// Mount them among the application's web routes, under the prefix and behind the guard you choose; they answer
+/// JSON to a client that asks for it, and without the `ui` feature to every client.
+///
+/// ```ignore
+/// routing.web(|route| {
+///     route
+///         .prefix("/admin")
+///         .middleware(ensure_super_admin)
+///         .group(laravel_rust_mcp::admin_routes);
+/// });
+/// ```
+pub fn admin_routes(route: &mut Router) {
+    route.get("/mcp/settings", administration::show);
+    route.put("/mcp/settings", administration::update);
 }

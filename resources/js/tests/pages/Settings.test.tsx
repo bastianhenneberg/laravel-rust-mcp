@@ -1,0 +1,58 @@
+import { router, usePage } from '@inertiajs/react';
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+
+import Settings from '../../pages/vendor/mcp/Settings';
+import { type MessageKey, messages } from '../../vendor/mcp/i18n';
+
+describe.each(['de', 'en'])('Settings (%s)', (locale) => {
+    const t = (key: string) => messages[locale][`mcp.settings.${key}` as MessageKey];
+
+    beforeEach(() => {
+        vi.mocked(router.put).mockClear();
+        vi.mocked(usePage).mockReturnValue({
+            url: '/admin/mcp/settings',
+            props: { locale, translations: { app: { areas: { notes: 'Notizen / Notes' } } } },
+        } as unknown as ReturnType<typeof usePage>);
+        render(
+            <Settings
+                enabled
+                areas={[
+                    { name: 'notes', label: 'app.areas.notes', state: 'on' },
+                    { name: 'admin', label: 'Administration', state: 'off' },
+                ]}
+                states={['on', 'read_only', 'off']}
+                action="/admin/mcp/settings"
+            />,
+        );
+    });
+
+    it('shows the switch and every area with its state', () => {
+        expect(screen.getByRole('heading', { level: 1, name: t('title') })).toBeTruthy();
+        expect((screen.getByRole('switch', { name: t('enabled') }) as HTMLInputElement).checked).toBe(true);
+        const notes = screen.getByRole('radiogroup', { name: 'Notizen / Notes' });
+        expect((notes.querySelector('input[value="on"]') as HTMLInputElement).checked).toBe(true);
+        expect(screen.getByRole('radiogroup', { name: 'Administration' })).toBeTruthy();
+    });
+
+    it('saves at once when MCP is switched off, keeping the areas', async () => {
+        await userEvent.click(screen.getByRole('switch', { name: t('enabled') }));
+
+        expect(router.put).toHaveBeenCalledWith(
+            '/admin/mcp/settings',
+            { enabled: false, areas: { notes: 'on', admin: 'off' } },
+            { preserveScroll: true },
+        );
+    });
+
+    it('saves at once when an area is switched to reading only', async () => {
+        await userEvent.click(screen.getAllByRole('radio', { name: t('states.read_only') })[0]);
+
+        expect(router.put).toHaveBeenCalledWith(
+            '/admin/mcp/settings',
+            { enabled: true, areas: { notes: 'read_only', admin: 'off' } },
+            { preserveScroll: true },
+        );
+    });
+});

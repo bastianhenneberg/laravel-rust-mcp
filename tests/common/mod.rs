@@ -1,11 +1,16 @@
 use std::sync::Arc;
 
-use laravel::auth::{Authenticatable, RememberToken};
+use laravel::auth::{Auth, Authenticatable, RememberToken};
 use laravel::foundation::ApplicationBuilder;
 use laravel::hash::PasswordHash;
+use laravel::http::{Next, middleware};
+#[cfg(feature = "ui")]
+use laravel::inertia;
 use laravel::model::{self, create, model};
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
+#[cfg(feature = "ui")]
+use laravel::view::Html;
 use laravel_rust_mcp::{Area, Called, Expiry, McpHolder, McpRequest, McpServiceProvider, NewToken, Tool, USER, issue};
 use serde_json::Value;
 
@@ -209,6 +214,31 @@ impl Tool<User> for CountUsers {
     }
 }
 
+#[cfg(feature = "ui")]
+pub struct Pages;
+
+#[cfg(feature = "ui")]
+impl inertia::Middleware for Pages {
+    fn root_view(&self, page: &inertia::RootPage<'_>) -> laravel::Result<Html> {
+        Ok(Html::raw(format!(
+            "<html><head>{}</head><body>{}</body></html>",
+            page.head(),
+            page.body()
+        )))
+    }
+}
+
+/// The application's guard in front of the package's settings: administrators only.
+#[middleware]
+async fn administrators(auth: Auth<User>, request: Request, next: Next) -> laravel::Result<Response> {
+    let Some(user) = auth.user().await? else {
+        return Err(laravel::abort(401));
+    };
+    laravel::abort_unless(user.is_admin, 403)?;
+
+    Ok(next.run(request).await)
+}
+
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
@@ -223,6 +253,20 @@ pub fn configure() -> ApplicationBuilder {
         })
         .with_routing(|routing, _| {
             routing.api(laravel_rust_mcp::routes::<User>).api_prefix("");
+            routing.web(|route| {
+                route
+                    .prefix("/admin")
+                    .middleware(administrators)
+                    .group(laravel_rust_mcp::admin_routes);
+            });
+        })
+        .with_middleware(|middleware, _| {
+            #[cfg(feature = "ui")]
+            middleware.web(|web| {
+                web.append(inertia::middleware(Pages));
+            });
+            #[cfg(not(feature = "ui"))]
+            let _ = middleware;
         })
         .with_envs([
             ("DB_CONNECTION", "postgres"),

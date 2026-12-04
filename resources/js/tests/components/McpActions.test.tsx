@@ -3,8 +3,8 @@ import { render, screen } from '@testing-library/react';
 import { type ReactElement } from 'react';
 import { describe, expect, it, vi } from 'vite-plus/test';
 
-import { type McpActionEntry, McpActionLog, McpActionsSection } from '../../components/McpActions';
-import { type MessageKey, messages } from '../../i18n';
+import { type McpActionEntry, McpActionLog, McpActionsSection } from '../../vendor/mcp/components/McpActions';
+import { type MessageKey, messages } from '../../vendor/mcp/i18n';
 import { Ui } from '../ui';
 
 const done: McpActionEntry = {

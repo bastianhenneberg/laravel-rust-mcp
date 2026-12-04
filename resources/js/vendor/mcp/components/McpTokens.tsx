@@ -3,7 +3,24 @@ import { type ReactNode, useState } from 'react';
 
 import { type MessageKey, useTranslation } from '../i18n';
 import { type McpActionEntry } from './McpActions';
-import { type McpTableColumn, type McpTableProps, useComponents } from '../ui';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import {
+    Field,
+    FieldContent,
+    FieldDescription,
+    FieldError,
+    FieldLabel,
+    FieldLegend,
+    FieldSet,
+} from '@/components/ui/field';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
+
+import { ConfirmDialog, CopyButton, FormActions, FormSection, PasswordField } from '../frame';
+import { type McpTableColumn, type McpTableProps, useDataTable } from '../ui';
 
 type Expiry = 'month' | 'quarter' | 'year' | 'never';
 
@@ -77,7 +94,6 @@ export function McpTokensSection({
     title?: string;
     description?: string;
 }) {
-    const { FormSection, FormActions, Button, FieldDescription, CopyButton } = useComponents();
     const { t } = useTranslation();
     const flashed = (usePage() as { flash?: { mcp_token?: Shown } }).flash?.mcp_token;
     const [creating, setCreating] = useState(false);
@@ -143,7 +159,7 @@ export function McpTokenList({
     filters?: ReactNode;
     actions?: ReactNode;
 }) {
-    const { Badge, Button, ConfirmDialog, DataTable } = useComponents();
+    const DataTable = useDataTable();
     const { t, label, locale } = useTranslation();
     const [revoking, setRevoking] = useState<McpToken | null>(null);
     const [processing, setProcessing] = useState(false);
@@ -305,22 +321,6 @@ export function McpTokenList({
 }
 
 function CreateDialog({ mcp, open, onClose }: { mcp: McpSection; open: boolean; onClose: () => void }) {
-    const {
-        ConfirmDialog,
-        Field,
-        FieldContent,
-        FieldDescription,
-        FieldError,
-        FieldLabel,
-        FieldLegend,
-        FieldSet,
-        Input,
-        Label,
-        RadioGroup,
-        RadioGroupItem,
-        Checkbox,
-        PasswordField,
-    } = useComponents();
     const { t, label } = useTranslation();
     const form = useForm({
         name: '',

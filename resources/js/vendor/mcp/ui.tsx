@@ -1,0 +1,45 @@
+import { createContext, type ReactNode, useContext } from 'react';
+
+/** A column of a list: `id` is also the name the server sorts by. */
+export interface McpTableColumn<T> {
+    id: string;
+    header: string;
+    cell: (row: T) => ReactNode;
+    sortable?: boolean | 'desc-first';
+    hideable?: boolean;
+    showFrom?: 'sm' | 'md' | 'lg' | '2xl';
+    className?: string;
+}
+
+/** A list as the application draws all of its lists; with `query` and `pages` the server sorts, filters and pages it. */
+export interface McpTableProps<T> {
+    id: string;
+    label: string;
+    columns: McpTableColumn<T>[];
+    rows: T[];
+    rowKey: (row: T) => string | number;
+    empty: string;
+    query?: Record<string, string | number | null>;
+    pages?: { current: number; last: number; total: number; previous: string | null; next: string | null };
+    filters?: ReactNode;
+    actions?: ReactNode;
+}
+
+export type McpDataTable = <T extends object>(props: McpTableProps<T>) => ReactNode;
+
+const DataTable = createContext<McpDataTable | null>(null);
+
+/** Hands the application's table to the package's pages and components below it, so their lists look like all of its lists. */
+export function McpUi({ DataTable: table, children }: { DataTable: McpDataTable; children: ReactNode }) {
+    return <DataTable.Provider value={table}>{children}</DataTable.Provider>;
+}
+
+export function useDataTable(): McpDataTable {
+    const table = useContext(DataTable);
+
+    if (!table) {
+        throw new Error('laravel-rust-mcp: render its pages and components inside <McpUi DataTable={…}>.');
+    }
+
+    return table;
+}
