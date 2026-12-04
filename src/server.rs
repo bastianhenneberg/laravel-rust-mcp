@@ -335,7 +335,7 @@ fn is_stateless(request: &Request, method: &str, params: &Value) -> Result<bool,
 
     if header != Some(asked) {
         return Err(header_mismatch(
-            "The MCP-Protocol-Version header doesn't match the body.",
+            "The MCP-Protocol-Version header is missing or doesn't match the body.",
         ));
     }
     if sole_header(request, "mcp-method")? != Some(method) {
