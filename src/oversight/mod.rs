@@ -150,7 +150,7 @@ pub enum Revoked {
 ///
 /// The package asks before it reads any input, and leaves out whatever [`visible`](Self::visible) and
 /// [`describe`](Self::describe) leave out. Hand it to the provider with
-/// [`administered_by`](crate::McpServiceProvider::administered_by); an application whose only holders are its users
+/// [`administered_by`](crate::McpAccessServiceProvider::administered_by); an application whose only holders are its users
 /// may hand in [`OwnTokens`]. Without either, the pages show nothing.
 pub trait McpAdministration: Send + Sync + 'static {
     /// The person signed in on the pages.

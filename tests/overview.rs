@@ -7,8 +7,8 @@ use laravel::db::Json;
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use laravel::time::civil::Date;
-use laravel_rust_mcp::oversight::actions::{self, ActionFilter};
-use laravel_rust_mcp::{McpAction, McpToken, Outcome, OwnTokens, Source, USER, Visible};
+use laravel_rust_mcp_access::oversight::actions::{self, ActionFilter};
+use laravel_rust_mcp_access::{McpAction, McpToken, Outcome, OwnTokens, Source, USER, Visible};
 use serde_json::Value;
 
 async fn admin(name: &str) -> laravel::Result<User> {

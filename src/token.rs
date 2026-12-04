@@ -26,7 +26,7 @@ pub const AREA_CLOSED: &str = "You have no access to this area.";
 pub const TOO_MANY_TOKENS: &str = "There are as many tokens as allowed. Revoke one first.";
 
 /// How many working tokens a holder may have at once, [`TokenLimit::DEFAULT`] unless the application [sets
-/// it](crate::McpServiceProvider::max_tokens_per_holder).
+/// it](crate::McpAccessServiceProvider::max_tokens_per_holder).
 ///
 /// Each is a key to the account, so a forgotten heap of them is a risk nobody looks after; expired tokens open nothing
 /// and don't count.

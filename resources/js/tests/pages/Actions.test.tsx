@@ -2,12 +2,12 @@ import { usePage } from '@inertiajs/react';
 import { render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
-import Actions from '../../pages/vendor/mcp/Actions';
-import { type MessageKey, messages } from '../../vendor/mcp/i18n';
+import Actions from '../../pages/vendor/mcp-access/Actions';
+import { type MessageKey, messages } from '../../vendor/mcp-access/i18n';
 import { Ui } from '../ui';
 
 describe.each(['de', 'en'])('Actions (%s)', (locale) => {
-    const t = (key: string) => messages[locale][`mcp.overview.${key}` as MessageKey];
+    const t = (key: string) => messages[locale][`mcp-access.overview.${key}` as MessageKey];
 
     function show(holder: string | null) {
         render(

@@ -175,7 +175,7 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
             onClick={() => void navigator.clipboard.writeText(text).then(() => setCopied(true))}
             onBlur={() => setCopied(false)}
         >
-            {copied ? t('mcp.tokens.copied') : label}
+            {copied ? t('mcp-access.tokens.copied') : label}
         </Button>
     );
 }

@@ -3,8 +3,8 @@ import { render, screen } from '@testing-library/react';
 import { type ReactElement } from 'react';
 import { describe, expect, it, vi } from 'vite-plus/test';
 
-import { type McpActionEntry, McpActionLog, McpActionsSection } from '../../vendor/mcp/components/McpActions';
-import { type MessageKey, messages } from '../../vendor/mcp/i18n';
+import { type McpActionEntry, McpActionLog, McpActionsSection } from '../../vendor/mcp-access/components/McpActions';
+import { type MessageKey, messages } from '../../vendor/mcp-access/i18n';
 import { Ui } from '../ui';
 
 const done: McpActionEntry = {
@@ -31,7 +31,7 @@ describe.each(['de', 'en'])('MCP actions (%s)', (locale) => {
     const t = (key: string, replace: Record<string, string> = {}) =>
         Object.entries(replace).reduce(
             (text, [name, value]) => text.replaceAll(`:${name}`, value),
-            messages[locale][`mcp.actions.${key}` as MessageKey],
+            messages[locale][`mcp-access.actions.${key}` as MessageKey],
         );
 
     function renderIn(element: ReactElement) {

@@ -30,10 +30,10 @@ export interface McpActionEntry {
 }
 
 const OUTCOMES: Record<Outcome, { name: MessageKey; variant: 'secondary' | 'outline' | 'destructive' }> = {
-    done: { name: 'mcp.actions.outcomes.done', variant: 'secondary' },
-    invalid: { name: 'mcp.actions.outcomes.invalid', variant: 'outline' },
-    denied: { name: 'mcp.actions.outcomes.denied', variant: 'destructive' },
-    failed: { name: 'mcp.actions.outcomes.failed', variant: 'destructive' },
+    done: { name: 'mcp-access.actions.outcomes.done', variant: 'secondary' },
+    invalid: { name: 'mcp-access.actions.outcomes.invalid', variant: 'outline' },
+    denied: { name: 'mcp-access.actions.outcomes.denied', variant: 'destructive' },
+    failed: { name: 'mcp-access.actions.outcomes.failed', variant: 'destructive' },
 };
 
 // A narrow screen breaks a tool's name after one of its words, not in the middle of one...
@@ -55,7 +55,11 @@ export function McpActionsSection({ actions }: { actions: McpActionEntry[] }) {
     const { t } = useTranslation();
 
     return (
-        <FormSection id="mcp-actions" title={t('mcp.actions.title')} description={t('mcp.actions.description')}>
+        <FormSection
+            id="mcp-actions"
+            title={t('mcp-access.actions.title')}
+            description={t('mcp-access.actions.description')}
+        >
             <McpActionLog actions={actions} />
         </FormSection>
     );
@@ -85,7 +89,7 @@ export function McpActionLog({
     const columns: McpTableColumn<McpActionEntry>[] = [
         {
             id: 'created',
-            header: t('mcp.actions.columns.created'),
+            header: t('mcp-access.actions.columns.created'),
             sortable: 'desc-first',
             cell: (action) => <time dateTime={action.created_at}>{when(action.created_at)}</time>,
         },
@@ -93,7 +97,7 @@ export function McpActionLog({
             ? [
                   {
                       id: 'holder',
-                      header: t('mcp.actions.columns.holder'),
+                      header: t('mcp-access.actions.columns.holder'),
                       cell: (action: McpActionEntry) => (
                           <span className="flex flex-wrap items-center gap-2">
                               {action.holder_href ? (
@@ -111,7 +115,7 @@ export function McpActionLog({
             : []),
         {
             id: 'tool',
-            header: t('mcp.actions.columns.tool'),
+            header: t('mcp-access.actions.columns.tool'),
             cell: (action) => {
                 const outcome = OUTCOMES[action.outcome];
 
@@ -125,19 +129,21 @@ export function McpActionLog({
         },
         {
             id: 'token',
-            header: t('mcp.actions.columns.token'),
+            header: t('mcp-access.actions.columns.token'),
             showFrom: 'md',
             cell: (action) => {
                 if (!action.via_browser) {
                     return action.token;
                 }
 
-                return action.by ? t('mcp.actions.via_browser_by', { name: action.by }) : t('mcp.actions.via_browser');
+                return action.by
+                    ? t('mcp-access.actions.via_browser_by', { name: action.by })
+                    : t('mcp-access.actions.via_browser');
             },
         },
         {
             id: 'arguments',
-            header: t('mcp.actions.columns.arguments'),
+            header: t('mcp-access.actions.columns.arguments'),
             showFrom: 'lg',
             cell: (action) => (
                 <span className="font-mono text-xs break-all text-muted-foreground">
@@ -152,11 +158,11 @@ export function McpActionLog({
     return (
         <DataTable
             id={holders ? 'mcp-actions' : 'mcp-own-actions'}
-            label={t('mcp.actions.title')}
+            label={t('mcp-access.actions.title')}
             columns={columns}
             rows={actions}
             rowKey={(action) => action.id}
-            empty={t('mcp.actions.empty')}
+            empty={t('mcp-access.actions.empty')}
             query={query}
             pages={pages}
             filters={filters}

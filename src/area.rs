@@ -131,7 +131,7 @@ pub trait McpHolder: Send + Sync + Sized + 'static {
         work
     }
 
-    /// A text of the package in the user's language, such as `mcp.not_found`, whose English is `english`. Without
+    /// A text of the package in the user's language, such as `mcp-access.not_found`, whose English is `english`. Without
     /// translations, the English.
     fn translate(&self, key: &str, english: &str) -> String {
         let _ = key;

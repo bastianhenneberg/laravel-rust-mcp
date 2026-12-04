@@ -3,9 +3,9 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
-import Tokens from '../../pages/vendor/mcp/Tokens';
-import { type McpToken } from '../../vendor/mcp/components/McpTokens';
-import { type MessageKey, messages } from '../../vendor/mcp/i18n';
+import Tokens from '../../pages/vendor/mcp-access/Tokens';
+import { type McpToken } from '../../vendor/mcp-access/components/McpTokens';
+import { type MessageKey, messages } from '../../vendor/mcp-access/i18n';
 import { Ui } from '../ui';
 
 const token: McpToken = {
@@ -26,7 +26,7 @@ const token: McpToken = {
 const remove = vi.spyOn(router, 'delete');
 
 describe.each(['de', 'en'])('Tokens (%s)', (locale) => {
-    const t = (key: string) => messages[locale][`mcp.overview.${key}` as MessageKey];
+    const t = (key: string) => messages[locale][`mcp-access.overview.${key}` as MessageKey];
 
     function show(revokeAll: string | null) {
         render(

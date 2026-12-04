@@ -3,13 +3,13 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
-import Settings from '../../pages/vendor/mcp/Settings';
-import { type MessageKey, messages } from '../../vendor/mcp/i18n';
+import Settings from '../../pages/vendor/mcp-access/Settings';
+import { type MessageKey, messages } from '../../vendor/mcp-access/i18n';
 
 const save = vi.spyOn(router, 'put');
 
 describe.each(['de', 'en'])('Settings (%s)', (locale) => {
-    const t = (key: string) => messages[locale][`mcp.settings.${key}` as MessageKey];
+    const t = (key: string) => messages[locale][`mcp-access.settings.${key}` as MessageKey];
 
     beforeEach(() => {
         save.mockClear();

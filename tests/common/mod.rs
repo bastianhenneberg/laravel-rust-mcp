@@ -13,9 +13,9 @@ use laravel::time::Timestamp;
 use laravel::view::Html;
 use std::collections::HashMap;
 
-use laravel_rust_mcp::{
-    Area, Asking, Called, Described, Expiry, Holder, HolderIds, McpAdministration, McpHolder, McpRequest,
-    McpServiceProvider, NewToken, Tool, USER, Visible, issue,
+use laravel_rust_mcp_access::{
+    Area, Asking, Called, Described, Expiry, Holder, HolderIds, McpAccessServiceProvider, McpAdministration, McpHolder,
+    McpRequest, NewToken, Tool, USER, Visible, issue,
 };
 use serde_json::Value;
 
@@ -172,7 +172,7 @@ impl Tool<User> for AddNote {
 
     fn call<'a>(&'a self, user: &'a User, arguments: Value, _: &'a McpRequest) -> Called<'a> {
         Box::pin(async move {
-            let new: NewNote = laravel_rust_mcp::arguments(arguments).await?;
+            let new: NewNote = laravel_rust_mcp_access::arguments(arguments).await?;
             let _ = new.new_password;
             let note = create!(Note {
                 user_id: user.id,
@@ -307,7 +307,9 @@ pub fn configure() -> ApplicationBuilder {
 }
 
 /// The test application, with the provider as `answer` leaves it: such as without any answers for the token pages.
-pub fn configure_with(answer: fn(McpServiceProvider<User>) -> McpServiceProvider<User>) -> ApplicationBuilder {
+pub fn configure_with(
+    answer: fn(McpAccessServiceProvider<User>) -> McpAccessServiceProvider<User>,
+) -> ApplicationBuilder {
     Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_migrations(migrations())
@@ -318,20 +320,20 @@ pub fn configure_with(answer: fn(McpServiceProvider<User>) -> McpServiceProvider
             let tools: [Arc<dyn Tool<User>>; 3] = [Arc::new(ListNotes), Arc::new(AddNote), Arc::new(CountUsers)];
             // A small limit, so that a test reaches it in a few tokens...
             providers.add(answer(
-                McpServiceProvider::new([NOTES, ADMIN], tools).max_tokens_per_holder(3),
+                McpAccessServiceProvider::new([NOTES, ADMIN], tools).max_tokens_per_holder(3),
             ));
         })
         .with_routing(|routing, _| {
-            routing.api(laravel_rust_mcp::routes::<User>).api_prefix("");
+            routing.api(laravel_rust_mcp_access::routes::<User>).api_prefix("");
             routing.web(|route| {
                 route
                     .prefix("/admin")
                     .middleware(administrators)
-                    .group(laravel_rust_mcp::settings_routes);
+                    .group(laravel_rust_mcp_access::settings_routes);
                 route
                     .prefix("/oversight")
                     .middleware(signed_in)
-                    .group(laravel_rust_mcp::admin_routes);
+                    .group(laravel_rust_mcp_access::admin_routes);
             });
         })
         .with_middleware(|middleware, _| {

@@ -75,10 +75,10 @@ interface Shown {
 }
 
 const EXPIRY_NAMES: Record<Expiry, MessageKey> = {
-    month: 'mcp.tokens.expiries.month',
-    quarter: 'mcp.tokens.expiries.quarter',
-    year: 'mcp.tokens.expiries.year',
-    never: 'mcp.tokens.expiries.never',
+    month: 'mcp-access.tokens.expiries.month',
+    quarter: 'mcp-access.tokens.expiries.quarter',
+    year: 'mcp-access.tokens.expiries.year',
+    never: 'mcp-access.tokens.expiries.never',
 };
 
 /**
@@ -104,25 +104,27 @@ export function McpTokensSection({
     return (
         <FormSection
             id="mcp"
-            title={title ?? t('mcp.tokens.title')}
-            description={description ?? t('mcp.tokens.description')}
+            title={title ?? t('mcp-access.tokens.title')}
+            description={description ?? t('mcp-access.tokens.description')}
         >
             {shown && (
                 <div className="grid gap-4">
-                    <p className="text-sm font-medium">{t('mcp.tokens.shown_title', { name: shown.name })}</p>
-                    <FieldDescription>{t('mcp.tokens.shown_hint')}</FieldDescription>
+                    <p className="text-sm font-medium">{t('mcp-access.tokens.shown_title', { name: shown.name })}</p>
+                    <FieldDescription>{t('mcp-access.tokens.shown_hint')}</FieldDescription>
                     <code className="rounded-md bg-muted p-4 font-mono text-sm break-all">{shown.plain}</code>
                     {shown.command && (
                         <>
-                            <FieldDescription>{t('mcp.tokens.command_hint')}</FieldDescription>
+                            <FieldDescription>{t('mcp-access.tokens.command_hint')}</FieldDescription>
                             <code className="rounded-md bg-muted p-4 font-mono text-sm break-all">{shown.command}</code>
                         </>
                     )}
                     <FormActions>
-                        {shown.command && <CopyButton text={shown.command} label={t('mcp.tokens.copy_command')} />}
-                        <CopyButton text={shown.plain} label={t('mcp.tokens.copy')} />
+                        {shown.command && (
+                            <CopyButton text={shown.command} label={t('mcp-access.tokens.copy_command')} />
+                        )}
+                        <CopyButton text={shown.plain} label={t('mcp-access.tokens.copy')} />
                         <Button type="button" onClick={() => setSeen(mcp.tokens)}>
-                            {t('mcp.tokens.done')}
+                            {t('mcp-access.tokens.done')}
                         </Button>
                     </FormActions>
                 </div>
@@ -131,11 +133,11 @@ export function McpTokensSection({
             {mcp.enabled ? (
                 <div>
                     <Button type="button" variant="outline" onClick={() => setCreating(true)}>
-                        {t('mcp.tokens.new')}
+                        {t('mcp-access.tokens.new')}
                     </Button>
                 </div>
             ) : (
-                <FieldDescription>{t('mcp.tokens.switched_off')}</FieldDescription>
+                <FieldDescription>{t('mcp-access.tokens.switched_off')}</FieldDescription>
             )}
             <CreateDialog mcp={mcp} open={creating} onClose={() => setCreating(false)} />
         </FormSection>
@@ -188,7 +190,7 @@ export function McpTokenList({
             ? [
                   {
                       id: 'holder',
-                      header: t('mcp.tokens.columns.holder'),
+                      header: t('mcp-access.tokens.columns.holder'),
                       // On a phone the holder stands under the token's name, leaving room for revoking...
                       showFrom: 'sm' as const,
                       cell: holderOf,
@@ -197,23 +199,25 @@ export function McpTokenList({
             : []),
         {
             id: 'name',
-            header: t('mcp.tokens.columns.name'),
+            header: t('mcp-access.tokens.columns.name'),
             sortable: true,
             cell: (token) => (
                 <div className="flex min-w-32 flex-wrap items-center gap-2">
                     {token.holder && <div className="w-full sm:hidden">{holderOf(token)}</div>}
                     <span className="font-medium break-all">{token.name}</span>
                     {token.connected && token.last_used_at && (
-                        <Badge variant="secondary">{t('mcp.tokens.connected', { ago: ago(token.last_used_at) })}</Badge>
+                        <Badge variant="secondary">
+                            {t('mcp-access.tokens.connected', { ago: ago(token.last_used_at) })}
+                        </Badge>
                     )}
-                    {token.expired && <Badge variant="destructive">{t('mcp.tokens.expired')}</Badge>}
-                    {token.read_only && <Badge variant="secondary">{t('mcp.tokens.read_only')}</Badge>}
+                    {token.expired && <Badge variant="destructive">{t('mcp-access.tokens.expired')}</Badge>}
+                    {token.read_only && <Badge variant="secondary">{t('mcp-access.tokens.read_only')}</Badge>}
                 </div>
             ),
         },
         {
             id: 'areas',
-            header: t('mcp.tokens.areas'),
+            header: t('mcp-access.tokens.areas'),
             showFrom: 'md',
             cell: (token) => (
                 <div className="flex flex-wrap gap-1.5">
@@ -227,15 +231,15 @@ export function McpTokenList({
         },
         {
             id: 'last_used',
-            header: t('mcp.tokens.columns.last_used'),
+            header: t('mcp-access.tokens.columns.last_used'),
             sortable: 'desc-first',
             showFrom: 'sm',
             cell: (token) => (
                 <div className="grid gap-0.5">
-                    <span>{token.last_used_at ? date(token.last_used_at) : t('mcp.tokens.never_used')}</span>
+                    <span>{token.last_used_at ? date(token.last_used_at) : t('mcp-access.tokens.never_used')}</span>
                     {token.last_client && (
                         <span className="text-muted-foreground">
-                            {t('mcp.tokens.last_client', { client: token.last_client })}
+                            {t('mcp-access.tokens.last_client', { client: token.last_client })}
                         </span>
                     )}
                 </div>
@@ -243,7 +247,7 @@ export function McpTokenList({
         },
         {
             id: 'created',
-            header: t('mcp.tokens.columns.created'),
+            header: t('mcp-access.tokens.columns.created'),
             sortable: 'desc-first',
             // Within an account's page the list has a third less room than in everyone's...
             showFrom: everyones ? 'lg' : '2xl',
@@ -251,16 +255,16 @@ export function McpTokenList({
         },
         {
             id: 'expires',
-            header: t('mcp.tokens.columns.expires'),
+            header: t('mcp-access.tokens.columns.expires'),
             showFrom: 'lg',
-            cell: (token) => (token.expires_at ? date(token.expires_at) : t('mcp.tokens.never_expires')),
+            cell: (token) => (token.expires_at ? date(token.expires_at) : t('mcp-access.tokens.never_expires')),
         },
         // Without a token to revoke, as for whoever may only look, the column would stand empty...
         ...(tokens.some((token) => token.revoke)
             ? [
                   {
                       id: 'revoke',
-                      header: t('mcp.tokens.columns.revoke'),
+                      header: t('mcp-access.tokens.columns.revoke'),
                       hideable: false,
                       className: 'text-right',
                       cell: (token: McpToken) =>
@@ -269,10 +273,10 @@ export function McpTokenList({
                                   type="button"
                                   variant="outline"
                                   size="sm"
-                                  aria-label={t('mcp.tokens.revoke_label', { name: token.name })}
+                                  aria-label={t('mcp-access.tokens.revoke_label', { name: token.name })}
                                   onClick={() => setRevoking(token)}
                               >
-                                  {t('mcp.tokens.revoke')}
+                                  {t('mcp-access.tokens.revoke')}
                               </Button>
                           ),
                   },
@@ -284,11 +288,11 @@ export function McpTokenList({
         <>
             <DataTable
                 id="mcp-tokens"
-                label={t('mcp.tokens.title')}
+                label={t('mcp-access.tokens.title')}
                 columns={columns}
                 rows={tokens}
                 rowKey={(token) => token.id}
-                empty={t('mcp.tokens.empty')}
+                empty={t('mcp-access.tokens.empty')}
                 query={query}
                 pages={pages}
                 filters={filters}
@@ -296,10 +300,10 @@ export function McpTokenList({
             />
             <ConfirmDialog
                 open={revoking !== null}
-                title={t('mcp.tokens.revoke_title', { name: revoking?.name ?? '' })}
-                description={t('mcp.tokens.revoke_description')}
-                cancel={t('mcp.tokens.cancel')}
-                confirm={t('mcp.tokens.revoke')}
+                title={t('mcp-access.tokens.revoke_title', { name: revoking?.name ?? '' })}
+                description={t('mcp-access.tokens.revoke_description')}
+                cancel={t('mcp-access.tokens.cancel')}
+                confirm={t('mcp-access.tokens.revoke')}
                 destructive
                 ready
                 processing={processing}
@@ -343,10 +347,10 @@ function CreateDialog({ mcp, open, onClose }: { mcp: McpSection; open: boolean; 
     return (
         <ConfirmDialog
             open={open}
-            title={t('mcp.tokens.create_title')}
-            description={t('mcp.tokens.create_description')}
-            cancel={t('mcp.tokens.cancel')}
-            confirm={t('mcp.tokens.create')}
+            title={t('mcp-access.tokens.create_title')}
+            description={t('mcp-access.tokens.create_description')}
+            cancel={t('mcp-access.tokens.cancel')}
+            confirm={t('mcp-access.tokens.create')}
             ready={form.data.name.trim() !== '' && form.data.current_password !== ''}
             processing={form.processing}
             onCancel={close}
@@ -359,7 +363,7 @@ function CreateDialog({ mcp, open, onClose }: { mcp: McpSection; open: boolean; 
             }
         >
             <Field data-invalid={form.errors.name ? true : undefined}>
-                <FieldLabel htmlFor="mcp_token_name">{t('mcp.tokens.name')}</FieldLabel>
+                <FieldLabel htmlFor="mcp_token_name">{t('mcp-access.tokens.name')}</FieldLabel>
                 <Input
                     id="mcp_token_name"
                     required
@@ -368,11 +372,11 @@ function CreateDialog({ mcp, open, onClose }: { mcp: McpSection; open: boolean; 
                     onChange={(event) => form.setData('name', event.target.value)}
                     aria-invalid={form.errors.name ? true : undefined}
                 />
-                <FieldDescription>{t('mcp.tokens.name_hint')}</FieldDescription>
+                <FieldDescription>{t('mcp-access.tokens.name_hint')}</FieldDescription>
                 <FieldError>{form.errors.name}</FieldError>
             </Field>
             <FieldSet data-invalid={form.errors.expiry ? true : undefined}>
-                <FieldLegend variant="label">{t('mcp.tokens.expiry')}</FieldLegend>
+                <FieldLegend variant="label">{t('mcp-access.tokens.expiry')}</FieldLegend>
                 <RadioGroup
                     value={form.data.expiry}
                     onValueChange={(value) => form.setData('expiry', value as Expiry)}
@@ -388,8 +392,8 @@ function CreateDialog({ mcp, open, onClose }: { mcp: McpSection; open: boolean; 
                 <FieldError>{form.errors.expiry}</FieldError>
             </FieldSet>
             <FieldSet data-invalid={form.errors.areas ? true : undefined}>
-                <FieldLegend variant="label">{t('mcp.tokens.areas')}</FieldLegend>
-                <FieldDescription>{t('mcp.tokens.areas_hint')}</FieldDescription>
+                <FieldLegend variant="label">{t('mcp-access.tokens.areas')}</FieldLegend>
+                <FieldDescription>{t('mcp-access.tokens.areas_hint')}</FieldDescription>
                 {mcp.areas.map((area) => (
                     <Field key={area.name} orientation="horizontal" data-disabled={area.closed || undefined}>
                         <Checkbox
@@ -407,7 +411,7 @@ function CreateDialog({ mcp, open, onClose }: { mcp: McpSection; open: boolean; 
                             </FieldLabel>
                             {(area.closed || !area.preselected) && (
                                 <FieldDescription id={`mcp_area_${area.name}_hint`}>
-                                    {t(area.closed ? 'mcp.tokens.area_closed' : 'mcp.tokens.opt_in_hint')}
+                                    {t(area.closed ? 'mcp-access.tokens.area_closed' : 'mcp-access.tokens.opt_in_hint')}
                                 </FieldDescription>
                             )}
                         </FieldContent>
@@ -424,14 +428,14 @@ function CreateDialog({ mcp, open, onClose }: { mcp: McpSection; open: boolean; 
                 />
                 <FieldContent>
                     <FieldLabel htmlFor="mcp_read_only" className="font-normal">
-                        {t('mcp.tokens.read_only')}
+                        {t('mcp-access.tokens.read_only')}
                     </FieldLabel>
-                    <FieldDescription id="mcp_read_only_hint">{t('mcp.tokens.read_only_hint')}</FieldDescription>
+                    <FieldDescription id="mcp_read_only_hint">{t('mcp-access.tokens.read_only_hint')}</FieldDescription>
                 </FieldContent>
             </Field>
             <PasswordField
                 id="mcp_token_password"
-                label={t('mcp.tokens.password')}
+                label={t('mcp-access.tokens.password')}
                 value={form.data.current_password}
                 onChange={(value) => form.setData('current_password', value)}
                 error={form.errors.current_password}

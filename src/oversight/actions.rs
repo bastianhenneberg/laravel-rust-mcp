@@ -205,7 +205,7 @@ struct Listed {
     token_list: String,
 }
 
-/// The log, with filters on holder, token, tool, outcome and days: the page `vendor/mcp/Actions`, or JSON.
+/// The log, with filters on holder, token, tool, outcome and days: the page `vendor/mcp-access/Actions`, or JSON.
 ///
 /// # Errors
 ///
@@ -272,7 +272,7 @@ pub async fn index(Query(filter): Query<ActionFilter>, request: Request) -> lara
 
     #[cfg(feature = "ui")]
     if !request.wants_json() {
-        return Ok(inertia::render("vendor/mcp/Actions", listed).into_response());
+        return Ok(inertia::render("vendor/mcp-access/Actions", listed).into_response());
     }
 
     Ok(Json(listed).into_response())

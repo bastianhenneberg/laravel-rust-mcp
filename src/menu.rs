@@ -6,7 +6,7 @@ use serde::Serialize;
 /// A page of the package an application may list in its menu.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct MenuItem {
-    /// The key of its name in the package's wording, such as `mcp.settings.title`.
+    /// The key of its name in the package's wording, such as `mcp-access.settings.title`.
     pub label: &'static str,
     /// Where it is, as the application mounted [`admin_routes`](crate::admin_routes) or
     /// [`settings_routes`](crate::settings_routes).
@@ -22,9 +22,15 @@ pub struct MenuItem {
 #[must_use]
 pub fn menu() -> Vec<MenuItem> {
     let pages = [
-        ("mcp.overview.tokens_title", route!(crate::oversight::tokens::index)),
-        ("mcp.overview.actions_title", route!(crate::oversight::actions::index)),
-        ("mcp.settings.title", route!(crate::administration::show)),
+        (
+            "mcp-access.overview.tokens_title",
+            route!(crate::oversight::tokens::index),
+        ),
+        (
+            "mcp-access.overview.actions_title",
+            route!(crate::oversight::actions::index),
+        ),
+        ("mcp-access.settings.title", route!(crate::administration::show)),
     ];
 
     pages
@@ -33,7 +39,7 @@ pub fn menu() -> Vec<MenuItem> {
             Some(MenuItem {
                 label,
                 href: href.ok()?,
-                flag: "mcp",
+                flag: "mcp-access",
             })
         })
         .collect()

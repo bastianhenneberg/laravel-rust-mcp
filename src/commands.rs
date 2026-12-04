@@ -43,7 +43,7 @@ fn expiry(name: &str) -> Expiry {
 }
 
 /// Issue a token to a user and print it once.
-#[command("mcp:issue-token")]
+#[command("mcp-access:issue-token")]
 pub async fn issue_token(
     /// The user's id.
     user: i64,
@@ -82,7 +82,7 @@ pub async fn issue_token(
 }
 
 /// List the tokens, newest first, of everyone or of one user.
-#[command("mcp:tokens")]
+#[command("mcp-access:tokens")]
 pub async fn tokens(
     /// Only the tokens of the user with this id.
     #[arg(long)]
@@ -116,9 +116,9 @@ pub async fn tokens(
 }
 
 /// Revoke a token: it stops working at once.
-#[command("mcp:revoke-token")]
+#[command("mcp-access:revoke-token")]
 pub async fn revoke_token(
-    /// The token's id, as `mcp:tokens` lists it.
+    /// The token's id, as `mcp-access:tokens` lists it.
     id: i64,
     console: &mut Console,
 ) -> laravel::Result<()> {
@@ -130,7 +130,7 @@ pub async fn revoke_token(
 }
 
 /// Show the latest entries of the MCP log.
-#[command("mcp:log")]
+#[command("mcp-access:log")]
 pub async fn log(
     /// How many entries to show.
     #[arg(long, default_value_t = 50)]
@@ -163,7 +163,7 @@ pub async fn log(
 }
 
 /// Switch MCP on: the endpoint answers, and tokens work again.
-#[command("mcp:enable")]
+#[command("mcp-access:enable")]
 pub async fn enable(console: &mut Console) -> laravel::Result<()> {
     switch(true).await?;
     console.success("MCP is on.");
@@ -172,7 +172,7 @@ pub async fn enable(console: &mut Console) -> laravel::Result<()> {
 }
 
 /// Switch MCP off: the endpoint answers as a path that doesn't exist; tokens rest until it is on again.
-#[command("mcp:disable")]
+#[command("mcp-access:disable")]
 pub async fn disable(console: &mut Console) -> laravel::Result<()> {
     switch(false).await?;
     console.success("MCP is off.");

@@ -3,8 +3,8 @@ import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vite-plus/test';
 
-import { type McpSection, McpTokenList, McpTokensSection } from '../../vendor/mcp/components/McpTokens';
-import { type MessageKey, messages } from '../../vendor/mcp/i18n';
+import { type McpSection, McpTokenList, McpTokensSection } from '../../vendor/mcp-access/components/McpTokens';
+import { type MessageKey, messages } from '../../vendor/mcp-access/i18n';
 import { Ui } from '../ui';
 
 const post = vi.spyOn(router, 'post');
@@ -43,7 +43,7 @@ describe.each(['de', 'en'])('MCP tokens (%s)', (locale) => {
     const t = (key: string, replace: Record<string, string> = {}) =>
         Object.entries(replace).reduce(
             (text, [name, value]) => text.replaceAll(`:${name}`, value),
-            messages[locale][`mcp.tokens.${key}` as MessageKey],
+            messages[locale][`mcp-access.tokens.${key}` as MessageKey],
         );
 
     function renderSection(section: McpSection = mcp, flash: Record<string, unknown> = {}) {

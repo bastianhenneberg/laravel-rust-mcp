@@ -6,8 +6,8 @@ import { Label } from '@/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Switch } from '@/components/ui/switch';
 
-import { FormSection, PageHeader } from '../../../vendor/mcp/frame';
-import { type MessageKey, useTranslation } from '../../../vendor/mcp/i18n';
+import { FormSection, PageHeader } from '../../../vendor/mcp-access/frame';
+import { type MessageKey, useTranslation } from '../../../vendor/mcp-access/i18n';
 
 type AreaState = 'on' | 'read_only' | 'off';
 
@@ -19,16 +19,16 @@ interface SettingsProps {
 }
 
 const STATE_NAMES: Record<AreaState, MessageKey> = {
-    on: 'mcp.settings.states.on',
-    read_only: 'mcp.settings.states.read_only',
-    off: 'mcp.settings.states.off',
+    on: 'mcp-access.settings.states.on',
+    read_only: 'mcp-access.settings.states.read_only',
+    off: 'mcp-access.settings.states.off',
 };
 
 // Every switch saves at once, so there is no form to submit...
 export default function Settings({ enabled, areas, states, action }: SettingsProps) {
     const { t, label } = useTranslation();
     const { url } = usePage();
-    const title = t('mcp.settings.title');
+    const title = t('mcp-access.settings.title');
     const switched = Object.fromEntries(areas.map(({ name, state }) => [name, state]));
 
     useEffect(() => {
@@ -41,16 +41,16 @@ export default function Settings({ enabled, areas, states, action }: SettingsPro
 
     return (
         <>
-            <PageHeader title={title} description={t('mcp.settings.hint')} />
+            <PageHeader title={title} description={t('mcp-access.settings.hint')} />
 
-            <FormSection title={t('mcp.settings.section')} description={t('mcp.settings.section_hint')}>
+            <FormSection title={t('mcp-access.settings.section')} description={t('mcp-access.settings.section_hint')}>
                 <Field orientation="horizontal">
                     <Switch id="mcp_enabled" checked={enabled} onCheckedChange={(on) => save({ enabled: on })} />
-                    <FieldLabel htmlFor="mcp_enabled">{t('mcp.settings.enabled')}</FieldLabel>
+                    <FieldLabel htmlFor="mcp_enabled">{t('mcp-access.settings.enabled')}</FieldLabel>
                 </Field>
             </FormSection>
 
-            <FormSection title={t('mcp.settings.areas')} description={t('mcp.settings.areas_hint')}>
+            <FormSection title={t('mcp-access.settings.areas')} description={t('mcp-access.settings.areas_hint')}>
                 <ul className="divide-y rounded-xl border">
                     {areas.map((area) => (
                         <li

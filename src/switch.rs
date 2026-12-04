@@ -3,7 +3,7 @@
 use laravel::feature::{self, flag};
 use laravel::http::{Middleware, Next, Request, Response};
 
-/// The switch for MCP in the whole installation, stored application-wide under `mcp`, on unless switched off.
+/// The switch for MCP in the whole installation, stored application-wide under `mcp-access`, on unless switched off.
 ///
 /// Off, the endpoint of [`routes`](crate::routes) answers `404`, as a path that doesn't exist, before it says anything
 /// about a token, and pages offer no new tokens. Tokens are kept and work again once it is back on; the areas keep
@@ -14,9 +14,9 @@ use laravel::http::{Middleware, Next, Request, Response};
 /// ```ignore
 /// use laravel::feature;
 ///
-/// feature::deactivate(laravel_rust_mcp::endpoint).await?;
+/// feature::deactivate(laravel_rust_mcp_access::endpoint).await?;
 /// ```
-#[flag(name = "mcp")]
+#[flag(name = "mcp-access")]
 pub fn endpoint() -> bool {
     true
 }

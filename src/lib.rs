@@ -53,7 +53,7 @@ laravel::db::migrations!(fn migrations = "database/migrations");
 
 /// Registers the package's tables, the application's [areas](Area) and its [tools](Tool) for users of type `U`;
 /// add it in the app's `with_providers`.
-pub struct McpServiceProvider<U: McpHolder + 'static> {
+pub struct McpAccessServiceProvider<U: McpHolder + 'static> {
     areas: Areas,
     tools: Tools<U>,
     secrets: SecretFields,
@@ -62,7 +62,7 @@ pub struct McpServiceProvider<U: McpHolder + 'static> {
     user: PhantomData<fn() -> U>,
 }
 
-impl<U: McpHolder + 'static> McpServiceProvider<U> {
+impl<U: McpHolder + 'static> McpAccessServiceProvider<U> {
     /// The provider for an application whose tokens may be limited to these areas, in the order its pages show
     /// them, and whose clients may use these tools, in the order they are listed.
     #[must_use]
@@ -102,9 +102,9 @@ impl<U: McpHolder + 'static> McpServiceProvider<U> {
     }
 }
 
-impl<U: McpHolder + 'static> std::fmt::Debug for McpServiceProvider<U> {
+impl<U: McpHolder + 'static> std::fmt::Debug for McpAccessServiceProvider<U> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("McpServiceProvider")
+        f.debug_struct("McpAccessServiceProvider")
             .field("areas", &self.areas)
             .field("tools", &self.tools)
             .field("secrets", &self.secrets)
@@ -114,7 +114,7 @@ impl<U: McpHolder + 'static> std::fmt::Debug for McpServiceProvider<U> {
     }
 }
 
-impl<U: McpHolder + 'static> ServiceProvider for McpServiceProvider<U> {
+impl<U: McpHolder + 'static> ServiceProvider for McpAccessServiceProvider<U> {
     fn register(&self, app: &mut Registrar) {
         app.migrations().add(migrations());
         app.discover(env!("CARGO_CRATE_NAME"));
@@ -132,7 +132,7 @@ impl<U: McpHolder + 'static> ServiceProvider for McpServiceProvider<U> {
 /// no session and check no CSRF token: a client signs in with its token on every request.
 ///
 /// ```ignore
-/// routing.api(|route| laravel_rust_mcp::routes::<User>(route)).api_prefix("");
+/// routing.api(|route| laravel_rust_mcp_access::routes::<User>(route)).api_prefix("");
 /// ```
 pub fn routes<U: McpHolder + 'static>(route: &mut Router) {
     route
@@ -154,7 +154,7 @@ pub fn routes<U: McpHolder + 'static>(route: &mut Router) {
 ///     route
 ///         .prefix("/administration")
 ///         .middleware(RequirePermission::<User>::new(MANAGE_MCP))
-///         .group(laravel_rust_mcp::admin_routes);
+///         .group(laravel_rust_mcp_access::admin_routes);
 /// });
 /// ```
 pub fn admin_routes(route: &mut Router) {
@@ -175,7 +175,7 @@ pub fn admin_routes(route: &mut Router) {
 ///     route
 ///         .prefix("/super-admin")
 ///         .middleware(ensure_super_admin)
-///         .group(laravel_rust_mcp::settings_routes);
+///         .group(laravel_rust_mcp_access::settings_routes);
 /// });
 /// ```
 pub fn settings_routes(route: &mut Router) {

@@ -186,7 +186,7 @@ const NOT_SECRET_BEFORE: [&str; 17] = [
 /// Names of fields an application keeps out of the MCP log besides the ones every application does.
 ///
 /// They match parts of a field's name without regard to case, as Rails' `filter_parameters` does, and are given to
-/// [`McpServiceProvider::secret_fields`](crate::McpServiceProvider::secret_fields).
+/// [`McpAccessServiceProvider::secret_fields`](crate::McpAccessServiceProvider::secret_fields).
 #[derive(Clone, Debug, Default)]
 pub struct SecretFields(Vec<String>);
 

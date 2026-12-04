@@ -42,7 +42,7 @@ export type McpDataTable = <T extends object>(props: McpTableProps<T>) => ReactN
 const DataTable = createContext<McpDataTable | null>(null);
 
 /** Hands the application's table to the package's pages and components below it, so their lists look like all of its lists. */
-export function McpUi({ DataTable: table, children }: { DataTable: McpDataTable; children: ReactNode }) {
+export function McpAccessUi({ DataTable: table, children }: { DataTable: McpDataTable; children: ReactNode }) {
     return <DataTable.Provider value={table}>{children}</DataTable.Provider>;
 }
 
@@ -50,7 +50,7 @@ export function useDataTable(): McpDataTable {
     const table = useContext(DataTable);
 
     if (!table) {
-        throw new Error('laravel-rust-mcp: render its pages and components inside <McpUi DataTable={…}>.');
+        throw new Error('laravel-rust-mcp-access: render its pages and components inside <McpAccessUi DataTable={…}>.');
     }
 
     return table;

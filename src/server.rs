@@ -229,16 +229,16 @@ impl<U: McpHolder + 'static> Session<U> {
         }
 
         let (key, english, outcome) = match error.status().as_u16() {
-            404 => ("mcp.not_found", "Not found.", Outcome::Denied),
-            403 => ("mcp.forbidden", "You may not do that.", Outcome::Denied),
+            404 => ("mcp-access.not_found", "Not found.", Outcome::Denied),
+            403 => ("mcp-access.forbidden", "You may not do that.", Outcome::Denied),
             429 => (
-                "mcp.too_many_attempts",
+                "mcp-access.too_many_attempts",
                 "Too many attempts. Try again in a moment.",
                 Outcome::Denied,
             ),
             _ => {
                 laravel::report(error);
-                ("mcp.failed", "Something went wrong.", Outcome::Failed)
+                ("mcp-access.failed", "Something went wrong.", Outcome::Failed)
             }
         };
         let text = self.user.translate(key, english);

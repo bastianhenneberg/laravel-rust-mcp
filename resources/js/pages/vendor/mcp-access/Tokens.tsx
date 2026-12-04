@@ -3,10 +3,10 @@ import { useEffect, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 
-import { type McpToken, McpTokenList } from '../../../vendor/mcp/components/McpTokens';
-import { ConfirmDialog, PageHeader } from '../../../vendor/mcp/frame';
-import { type MessageKey, useTranslation } from '../../../vendor/mcp/i18n';
-import { type McpTableProps } from '../../../vendor/mcp/ui';
+import { type McpToken, McpTokenList } from '../../../vendor/mcp-access/components/McpTokens';
+import { ConfirmDialog, PageHeader } from '../../../vendor/mcp-access/frame';
+import { type MessageKey, useTranslation } from '../../../vendor/mcp-access/i18n';
+import { type McpTableProps } from '../../../vendor/mcp-access/ui';
 
 type Status = 'connected' | 'idle' | 'expired';
 
@@ -24,9 +24,9 @@ interface TokensProps {
 }
 
 const STATUS_NAMES: Record<Status, MessageKey> = {
-    connected: 'mcp.overview.statuses.connected',
-    idle: 'mcp.overview.statuses.idle',
-    expired: 'mcp.overview.statuses.expired',
+    connected: 'mcp-access.overview.statuses.connected',
+    idle: 'mcp-access.overview.statuses.idle',
+    expired: 'mcp-access.overview.statuses.expired',
 };
 
 export default function Tokens({ tokens, pages, query, holders, statuses, revoke_all, holder_name, log }: TokensProps) {
@@ -34,7 +34,7 @@ export default function Tokens({ tokens, pages, query, holders, statuses, revoke
     const { url } = usePage();
     const [revoking, setRevoking] = useState(false);
     const [processing, setProcessing] = useState(false);
-    const title = t('mcp.overview.tokens_title');
+    const title = t('mcp-access.overview.tokens_title');
 
     useEffect(() => {
         setLayoutProps({ breadcrumbs: [{ title, href: url }] });
@@ -44,10 +44,10 @@ export default function Tokens({ tokens, pages, query, holders, statuses, revoke
         <>
             <PageHeader
                 title={title}
-                description={t('mcp.overview.tokens_hint')}
+                description={t('mcp-access.overview.tokens_hint')}
                 actions={
                     <Button variant="outline" asChild>
-                        <Link href={log}>{t('mcp.overview.actions_title')}</Link>
+                        <Link href={log}>{t('mcp-access.overview.actions_title')}</Link>
                     </Button>
                 }
             />
@@ -60,13 +60,13 @@ export default function Tokens({ tokens, pages, query, holders, statuses, revoke
                     {
                         kind: 'select',
                         name: 'holder',
-                        label: t('mcp.overview.holder'),
+                        label: t('mcp-access.overview.holder'),
                         options: holders.map((holder) => ({ value: holder.id, label: holder.name })),
                     },
                     {
                         kind: 'select',
                         name: 'status',
-                        label: t('mcp.overview.status'),
+                        label: t('mcp-access.overview.status'),
                         options: statuses.map((status) => ({ value: status, label: t(STATUS_NAMES[status]) })),
                     },
                 ]}
@@ -75,7 +75,7 @@ export default function Tokens({ tokens, pages, query, holders, statuses, revoke
                     holder_name &&
                     tokens.length > 0 && (
                         <Button variant="outline" className="col-span-2" onClick={() => setRevoking(true)}>
-                            {t('mcp.overview.revoke_all', { name: holder_name })}
+                            {t('mcp-access.overview.revoke_all', { name: holder_name })}
                         </Button>
                     )
                 }
@@ -83,10 +83,10 @@ export default function Tokens({ tokens, pages, query, holders, statuses, revoke
 
             <ConfirmDialog
                 open={revoking}
-                title={t('mcp.overview.revoke_all_title', { name: holder_name ?? '' })}
-                description={t('mcp.overview.revoke_all_hint')}
-                cancel={t('mcp.overview.cancel')}
-                confirm={t('mcp.overview.revoke_all_confirm')}
+                title={t('mcp-access.overview.revoke_all_title', { name: holder_name ?? '' })}
+                description={t('mcp-access.overview.revoke_all_hint')}
+                cancel={t('mcp-access.overview.cancel')}
+                confirm={t('mcp-access.overview.revoke_all_confirm')}
                 destructive
                 ready
                 processing={processing}

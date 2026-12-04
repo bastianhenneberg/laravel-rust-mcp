@@ -2028,7 +2028,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "laravel-rust-mcp"
+name = "laravel-rust-mcp-access"
 version = "0.1.0"
 dependencies = [
  "laravel-rust",

@@ -4,7 +4,7 @@ use common::{ADMIN, NOTES, User};
 use laravel::model::update;
 use laravel::testing::prelude::*;
 use laravel::validation::InvalidInput;
-use laravel_rust_mcp::{
+use laravel_rust_mcp_access::{
     AREA_CLOSED, AREAS_REQUIRED, AreaState, Areas, Expiry, ListedToken, McpSettings, McpToken, NewToken, OfferedArea,
     TOO_MANY_TOKENS, TokenLimit, USER, has_tokens, issue, revoke_all_of, tokens_of,
 };

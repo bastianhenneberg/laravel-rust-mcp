@@ -1,6 +1,6 @@
 import { type ReactNode } from 'react';
 
-import { type McpTableProps, McpUi } from '../vendor/mcp/ui';
+import { type McpTableProps, McpAccessUi } from '../vendor/mcp-access/ui';
 
 // A plain table in place of the application's: the tests check the package's components, not how an
 // application draws its lists...
@@ -53,5 +53,5 @@ function DataTable<T extends object>({ label, columns, rows, rowKey, empty, filt
 }
 
 export function Ui({ children }: { children: ReactNode }) {
-    return <McpUi DataTable={DataTable}>{children}</McpUi>;
+    return <McpAccessUi DataTable={DataTable}>{children}</McpAccessUi>;
 }

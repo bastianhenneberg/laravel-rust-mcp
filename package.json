@@ -1,7 +1,7 @@
 {
-    "name": "laravel-rust-mcp-checks",
+    "name": "laravel-rust-mcp-access-checks",
     "private": true,
-    "description": "Only for checking the pages in this repository; applications get them with the crate and `laravel mcp:ui`.",
+    "description": "Only for checking the pages in this repository; applications get them with the crate and `laravel mcp-access:ui`.",
     "type": "module",
     "scripts": {
         "test": "vp test",

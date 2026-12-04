@@ -174,7 +174,7 @@ struct Listed {
     log: String,
 }
 
-/// The list, with a filter on holder and status: the page `vendor/mcp/Tokens`, or JSON.
+/// The list, with a filter on holder and status: the page `vendor/mcp-access/Tokens`, or JSON.
 ///
 /// # Errors
 ///
@@ -269,7 +269,7 @@ pub async fn index(Query(filter): Query<TokenFilter>, request: Request) -> larav
 
     #[cfg(feature = "ui")]
     if !request.wants_json() {
-        return Ok(inertia::render("vendor/mcp/Tokens", listed).into_response());
+        return Ok(inertia::render("vendor/mcp-access/Tokens", listed).into_response());
     }
 
     Ok(Json(listed).into_response())
@@ -328,7 +328,7 @@ pub async fn destroy(token: McpToken, request: Request) -> laravel::Result<Respo
 
     #[cfg(feature = "ui")]
     if !request.wants_json() {
-        return back_with_toast("mcp.tokens.revoked", None);
+        return back_with_toast("mcp-access.tokens.revoked", None);
     }
 
     Ok(laravel::http::NoContent.into_response())
@@ -348,7 +348,7 @@ pub async fn revoke_all(Params((kind, id)): Params<(String, i64)>, request: Requ
 
     #[cfg(feature = "ui")]
     if !request.wants_json() {
-        return back_with_toast("mcp.tokens.revoked_all", Some(count));
+        return back_with_toast("mcp-access.tokens.revoked_all", Some(count));
     }
 
     Ok(laravel::http::NoContent.into_response())

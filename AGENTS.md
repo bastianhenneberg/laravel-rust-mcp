@@ -1,4 +1,4 @@
-# laravel-rust-mcp
+# laravel-rust-mcp-access
 
 An open-source Laravel for Rust package: an MCP endpoint for an application: personal tokens, the application's own tools with areas and a read-only mode, a log of every writing call, and pages to look after everyone's tokens and the log. The crate is meant to be read and reused by others, so it is held to
 library standards, not application standards. It follows the `laravel-rust-packages` pattern of all our packages:
@@ -8,8 +8,8 @@ a headless core, the optional `ui` feature with the pages, one switch, the same 
 
 - The crate is the repository root: `src/`, its migrations in `database/migrations/`, tests of the public API in
   `tests/` (a test application in `tests/common/mod.rs`), inner workings in the modules' own tests.
-- `resources/js/pages/vendor/mcp/` and `resources/js/vendor/mcp/` — the pages and components for the `ui`
-  feature, in the same place as in an application, which gets them with `laravel mcp:ui`. Every file is listed in
+- `resources/js/pages/vendor/mcp-access/` and `resources/js/vendor/mcp-access/` — the pages and components for the `ui`
+  feature, in the same place as in an application, which gets them with `laravel mcp-access:ui`. Every file is listed in
   `src/ui.rs`; a test checks the list against the folders. `toasts.ts` holds only the wording of the toasts, which an
   application loads with every page; the rest is in `i18n.ts`.
 - `resources/js/tests/` — Vitest tests of the pages, against plain stand-ins for the application's shadcn/ui
@@ -64,7 +64,7 @@ When skills disagree, the Laravel for Rust skills win for anything the framework
   the package's traits.
 - The pages import nothing of an application but its shadcn/ui components at `@/components/ui`; the table is handed
   in. Colours and sizes come only from the theme's variables.
-- `laravel mcp:ui` replaces and removes only files with its header line, and stops at files of the application's
+- `laravel mcp-access:ui` replaces and removes only files with its header line, and stops at files of the application's
   own and at symbolic links before it writes anything.
 - Every new dependency is justified (license, maintenance, why the framework doesn't cover it) in a comment next to
   it; `cargo deny check` and `npm audit` stay green.

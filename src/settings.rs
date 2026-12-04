@@ -26,7 +26,7 @@ impl AreaState {
 }
 
 /// What is switched for MCP in the whole installation: the [switch](crate::endpoint) and, kept apart from it under
-/// `mcp_areas` in the application's feature store, the state of each area.
+/// `mcp-access.areas` in the application's feature store, the state of each area.
 ///
 /// Tokens stay whatever is switched: they only rest while MCP or their areas are off, and work again once switched back
 /// on. Switching MCP off and on again leaves the areas as they were.
@@ -91,7 +91,7 @@ impl McpSettings {
 
 // A state an older version knew and this one doesn't makes the stored value unreadable; the store then runs this
 // again, which opens every area: closing one stays a decision someone takes again...
-#[flag(name = "mcp_areas")]
+#[flag(name = "mcp-access.areas")]
 #[expect(
     clippy::unnecessary_wraps,
     reason = "a flag with a value is `Some(value)`, `None` would mean off"

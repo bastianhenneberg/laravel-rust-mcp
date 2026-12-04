@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
-## 0.1.0 – 2026-12-04
+## 0.1.0 – Unreleased
 
 First release. The package grew inside an application and moved into a repository of its own.
 
@@ -14,9 +14,9 @@ First release. The package grew inside an application and moved into a repositor
 - Personal tokens that act as their holder: limited to areas, optionally read-only, with an expiry, stored as SHA-256 hashes, at most 20 working ones per holder by default.
 - `McpHolder` for the application's users and any other kind of holder, `Tool` for the application's tools, `Area` for what a token may reach.
 - A log of every call that changes something, written in the same transaction, without secrets; `prune` to delete old entries, `record_from_browser` for changes made in the browser.
-- One switch for the installation, the feature flag `mcp` (`endpoint`), with `mcp:enable` and `mcp:disable`; apart from it, `McpSettings` keeps each area on, reading only or off.
+- One switch for the installation, the feature flag `mcp-access` (`endpoint`), with `mcp-access:enable` and `mcp-access:disable`; apart from it, `McpSettings` keeps each area on, reading only or off.
 - `admin_routes`, everyone's tokens at `/mcp/tokens` and the log at `/mcp/actions`, filtered, sorted and paged by the server, with revoking one token or all of a holder's. Whom each person sees and may revoke, the application answers through `McpAdministration`, handed in with `administered_by`; `OwnTokens` answers for applications whose only holders are their users. Without an answer, the pages show nothing.
 - `settings_routes`, the settings at `/mcp/settings`.
-- Every page answers JSON, and with the `ui` feature an Inertia page, written into the application with `laravel mcp:ui`, which replaces only files it wrote itself, and checked with `assert_ui_current`. The wording of the toasts is in `vendor/mcp/toasts.ts` of its own, to load with every page. The pages and components use the application's shadcn/ui components and its table, handed in with `McpUi`, which also draws their filters.
-- Console commands: `mcp:issue-token`, `mcp:tokens`, `mcp:revoke-token`, `mcp:log`, `mcp:enable` and `mcp:disable`.
+- Every page answers JSON, and with the `ui` feature an Inertia page, written into the application with `laravel mcp-access:ui`, which replaces only files it wrote itself, and checked with `assert_ui_current`. The wording of the toasts is in `vendor/mcp-access/toasts.ts` of its own, to load with every page. The pages and components use the application's shadcn/ui components and its table, handed in with `McpAccessUi`, which also draws their filters.
+- Console commands: `mcp-access:issue-token`, `mcp-access:tokens`, `mcp-access:revoke-token`, `mcp-access:log`, `mcp-access:enable` and `mcp-access:disable`.
 - `menu()`, the package's pages as data for the application's menu.

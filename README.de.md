@@ -1,16 +1,16 @@
-# Laravel Rust MCP
+# Laravel Rust MCP Access
 
 MCP für Anwendungen mit [Laravel for Rust](https://laravel.com/rust/docs): Clients wie Claude Code melden sich mit einem persönlichen Token an und handeln als dessen Benutzer. Ein Token tut nie mehr als sein Benutzer, erreicht nur die Bereiche, die sein Inhaber gewählt hat, und jeder Aufruf, der etwas ändert, steht im Protokoll.
 
-Das ist ein Community-Paket. Laravel stellt es nicht her, pflegt es nicht und empfiehlt es nicht. English: [README.md](https://github.com/bastianhenneberg/laravel-rust-mcp/blob/main/README.md).
+Das ist ein Community-Paket. Laravel stellt es nicht her, pflegt es nicht und empfiehlt es nicht. English: [README.md](https://github.com/bastianhenneberg/laravel-rust-mcp-access/blob/main/README.md).
 
 ```rust,ignore
-use laravel_rust_mcp::{Area, McpServiceProvider};
+use laravel_rust_mcp_access::{Area, McpAccessServiceProvider};
 
 pub const NOTES: Area = Area::new("notes", "Notes");
 
-providers.add(McpServiceProvider::new([NOTES], tools()));
-routing.api(laravel_rust_mcp::routes::<User>).api_prefix("");
+providers.add(McpAccessServiceProvider::new([NOTES], tools()));
+routing.api(laravel_rust_mcp_access::routes::<User>).api_prefix("");
 ```
 
 - **Ein Token ist sein Benutzer.** Es erreicht nur die Bereiche, die sein Inhaber gewählt hat, und dort nur, was der Benutzer selbst darf. Das entscheidet deine Anwendung mit ihren eigenen Rechten.
@@ -28,16 +28,16 @@ routing.api(laravel_rust_mcp::routes::<User>).api_prefix("");
 
 | Feature | Standard | Was es tut |
 | --- | --- | --- |
-| `ui` | nein | Die Einstellungsseite, mit Inertia gerendert, und `laravel mcp:ui`. Ohne es antworten dieselben Routen mit JSON. |
+| `ui` | nein | Die Einstellungsseite, mit Inertia gerendert, und `laravel mcp-access:ui`. Ohne es antworten dieselben Routen mit JSON. |
 
 ## 1. Installieren
 
 ```sh
-cargo add laravel-rust-mcp                # Endpunkt, Tokens, Protokoll und JSON-Routen
-cargo add laravel-rust-mcp --features ui  # mit den Seiten
+cargo add laravel-rust-mcp-access                # Endpunkt, Tokens, Protokoll und JSON-Routen
+cargo add laravel-rust-mcp-access --features ui  # mit den Seiten
 ```
 
-Mit `ui` danach `laravel mcp:ui` ausführen: Der Befehl schreibt die Seiten nach `resources/js` (siehe [Seiten](#seiten)).
+Mit `ui` danach `laravel mcp-access:ui` ausführen: Der Befehl schreibt die Seiten nach `resources/js` (siehe [Seiten](#seiten)).
 
 Die Seiten bauen auf den [shadcn/ui](https://ui.shadcn.com)-Komponenten deiner Anwendung auf: `badge`, `button`, `checkbox`, `dialog`, `field`, `input`, `label`, `radio-group` und `switch`. Fehlt eine, schreibt der Befehl nichts und nennt die, die du hinzufügen musst:
 
@@ -50,7 +50,7 @@ npx shadcn@latest add badge button checkbox dialog field input label radio-group
 Deklariere die Bereiche, auf die ein Token beschränkt werden kann, in der Reihenfolge deiner Seiten, und gib sie mit deinen Werkzeugen dem Provider:
 
 ```rust,ignore
-use laravel_rust_mcp::{Area, McpServiceProvider};
+use laravel_rust_mcp_access::{Area, McpAccessServiceProvider};
 
 pub const NOTES: Area = Area::new("notes", "Notes");
 // Diesen erreicht ein Token nur, wenn sein Inhaber ihn ankreuzt...
@@ -58,7 +58,7 @@ pub const ADMIN: Area = Area::new("admin", "Administration").opt_in();
 
 Application::configure()
     .with_providers(|providers| {
-        providers.add(McpServiceProvider::new([NOTES, ADMIN], tools()));
+        providers.add(McpAccessServiceProvider::new([NOTES, ADMIN], tools()));
     })
 ```
 
@@ -77,7 +77,7 @@ Das legt `mcp_tokens` und `mcp_actions` an.
 Implementiere `McpHolder` für den, der Tokens hält, meist dein Benutzermodell:
 
 ```rust,ignore
-use laravel_rust_mcp::{Area, McpHolder, USER};
+use laravel_rust_mcp_access::{Area, McpHolder, USER};
 
 impl McpHolder for User {
     async fn mcp_holder(kind: &str, id: i64) -> laravel::Result<Option<Self>> {
@@ -107,7 +107,7 @@ impl McpHolder for User {
 }
 ```
 
-`speaking`, `translate` und `translate_errors` sind freiwillig: Sie führen eine Anfrage in der Sprache des Benutzers aus und übersetzen die Texte des Pakets (Schlüssel wie `mcp.not_found`) und die Meldungen der Validierung.
+`speaking`, `translate` und `translate_errors` sind freiwillig: Sie führen eine Anfrage in der Sprache des Benutzers aus und übersetzen die Texte des Pakets (Schlüssel wie `mcp-access.not_found`) und die Meldungen der Validierung.
 
 Tokens und Protokolleinträge halten Art und Schlüssel des Inhabers statt eines Fremdschlüssels, damit das Protokoll lesbar bleibt, wenn ein Konto weg ist. Lösche die Tokens eines Kontos mit ihm: Rufe `revoke_all_of(USER, &ids)` überall auf, wo Konten gelöscht werden.
 
@@ -119,16 +119,16 @@ Deine Werkzeuge, wer sich um MCP kümmern darf, und wessen Tokens er sieht. Hän
 
 ```rust,ignore
 .with_routing(|routing, _| {
-    routing.api(laravel_rust_mcp::routes::<User>).api_prefix("");
+    routing.api(laravel_rust_mcp_access::routes::<User>).api_prefix("");
     routing.web(|route| {
         route
             .prefix("/admin")
             .middleware(RequirePermission::<User>::new(MANAGE_MCP))
-            .group(laravel_rust_mcp::admin_routes);
+            .group(laravel_rust_mcp_access::admin_routes);
         route
             .prefix("/super-admin")
             .middleware(ensure_super_admin)
-            .group(laravel_rust_mcp::settings_routes);
+            .group(laravel_rust_mcp_access::settings_routes);
     });
 })
 ```
@@ -136,55 +136,55 @@ Deine Werkzeuge, wer sich um MCP kümmern darf, und wessen Tokens er sieht. Hän
 Wessen Tokens und Protokolleinträge jemand auf den Token-Seiten sieht und wessen Tokens er widerrufen darf, beantwortet deine Anwendung über `McpAdministration` (siehe [Tokens verwalten](#tokens-verwalten)). Eine Anwendung, deren einzige Inhaber ihre Benutzer sind und in der jeder nur seine eigenen Tokens verwaltet, gibt `OwnTokens` an:
 
 ```rust,ignore
-McpServiceProvider::new([NOTES], tools()).administered_by(OwnTokens::<User>::new())
+McpAccessServiceProvider::new([NOTES], tools()).administered_by(OwnTokens::<User>::new())
 ```
 
 Ohne eines von beiden zeigen die Token-Seiten nichts.
 
 ## 6. Einschalten
 
-Der Endpunkt antwortet, solange das Feature-Flag `mcp` an ist, und das ist es von Anfang an. Schaltest du es aus, antwortet der Endpunkt mit `404`, als gäbe es den Pfad nicht, und kein Werkzeug antwortet; die Tokens bleiben und wirken wieder, sobald es wieder an ist:
+Der Endpunkt antwortet, solange das Feature-Flag `mcp-access` an ist, und das ist es von Anfang an. Schaltest du es aus, antwortet der Endpunkt mit `404`, als gäbe es den Pfad nicht, und kein Werkzeug antwortet; die Tokens bleiben und wirken wieder, sobald es wieder an ist:
 
 ```rust,ignore
-laravel::feature::deactivate(laravel_rust_mcp::endpoint).await?;
+laravel::feature::deactivate(laravel_rust_mcp_access::endpoint).await?;
 ```
 
-`laravel mcp:disable` und `laravel mcp:enable` tun dasselbe, ebenso die Einstellungsseite. Die Seiten zur Token-Verwaltung und die Einstellungen liegen nicht hinter dem Schalter: Tokens lassen sich auch bei ausgeschaltetem MCP widerrufen, und MCP lässt sich wieder einschalten.
+`laravel mcp-access:disable` und `laravel mcp-access:enable` tun dasselbe, ebenso die Einstellungsseite. Die Seiten zur Token-Verwaltung und die Einstellungen liegen nicht hinter dem Schalter: Tokens lassen sich auch bei ausgeschaltetem MCP widerrufen, und MCP lässt sich wieder einschalten.
 
-Neben dem Schalter halten die Einstellungen jeden Bereich an, nur lesend oder aus (`McpSettings`, gespeichert unter `mcp_areas`). Aus- und wieder Einschalten lässt sie, wie sie waren.
+Neben dem Schalter halten die Einstellungen jeden Bereich an, nur lesend oder aus (`McpSettings`, gespeichert unter `mcp-access.areas`). Aus- und wieder Einschalten lässt sie, wie sie waren.
 
-`laravel_rust_mcp::menu()` liefert die Seiten des Pakets, die du eingehängt hast, für dein Menü, mit Textschlüssel, Link und Flag. Zeige jede jedem, der die Prüfung besteht, hinter die du sie gehängt hast.
+`laravel_rust_mcp_access::menu()` liefert die Seiten des Pakets, die du eingehängt hast, für dein Menü, mit Textschlüssel, Link und Flag. Zeige jede jedem, der die Prüfung besteht, hinter die du sie gehängt hast.
 
 ## Seiten
 
-Mit dem Feature `ui` kommen die Seiten mit der Crate. Führe `laravel mcp:ui` nach der Installation und nach jedem Update aus: Der Befehl schreibt sie nach `resources/js/pages/vendor/mcp` und `resources/js/vendor/mcp`, ersetzt, was eine frühere Version dort geschrieben hat, und Vite baut sie mit deinen eigenen Seiten. Checke die Dateien ein.
+Mit dem Feature `ui` kommen die Seiten mit der Crate. Führe `laravel mcp-access:ui` nach der Installation und nach jedem Update aus: Der Befehl schreibt sie nach `resources/js/pages/vendor/mcp-access` und `resources/js/vendor/mcp-access`, ersetzt, was eine frühere Version dort geschrieben hat, und Vite baut sie mit deinen eigenen Seiten. Checke die Dateien ein.
 
-Der Befehl ersetzt und entfernt nur Dateien, die mit seiner Zeile `// Generated by laravel-rust-mcp …` beginnen. Eine eigene Datei, wo eine Seite hingehört, oder ein symbolischer Link auf dem Weg dorthin hält ihn an, bevor er etwas schreibt, mit einer Meldung, die den Pfad nennt; eine eigene Datei in diesen Ordnern bleibt, wo sie ist.
+Der Befehl ersetzt und entfernt nur Dateien, die mit seiner Zeile `// Generated by laravel-rust-mcp-access …` beginnen. Eine eigene Datei, wo eine Seite hingehört, oder ein symbolischer Link auf dem Weg dorthin hält ihn an, bevor er etwas schreibt, mit einer Meldung, die den Pfad nennt; eine eigene Datei in diesen Ordnern bleibt, wo sie ist.
 
 Damit kein Update unbemerkt bleibt, schreib einen Test:
 
 ```rust,ignore
 #[test]
 fn the_pages_of_the_packages_are_current() {
-    laravel_rust_mcp::assert_ui_current("resources/js");
+    laravel_rust_mcp_access::assert_ui_current("resources/js");
 }
 ```
 
-Solange die Kopie nicht zur Crate passt, scheitert er mit einer Meldung, die die Dateien nennt und mit ``Run `laravel mcp:ui`.`` endet.
+Solange die Kopie nicht zur Crate passt, scheitert er mit einer Meldung, die die Dateien nennt und mit ``Run `laravel mcp-access:ui`.`` endet.
 
-Die Seiten importieren die Komponenten von shadcn/ui aus `@/components/ui`, wo shadcn sie in jeder Anwendung ablegt, und bringen Seitenkopf, Formularabschnitte und Dialoge selbst mit. Ihre Listen zeichnet die Tabelle deiner Anwendung, damit sie aussehen wie alle deine Listen: Rendere die Seiten und Komponenten des Pakets in `McpUi` und gib ihm deine Tabelle.
+Die Seiten importieren die Komponenten von shadcn/ui aus `@/components/ui`, wo shadcn sie in jeder Anwendung ablegt, und bringen Seitenkopf, Formularabschnitte und Dialoge selbst mit. Ihre Listen zeichnet die Tabelle deiner Anwendung, damit sie aussehen wie alle deine Listen: Rendere die Seiten und Komponenten des Pakets in `McpAccessUi` und gib ihm deine Tabelle.
 
 ```tsx
-import { McpUi } from '@/vendor/mcp/ui';
+import { McpAccessUi } from '@/vendor/mcp-access/ui';
 
-<McpUi DataTable={DataTable}>{page}</McpUi>
+<McpAccessUi DataTable={DataTable}>{page}</McpAccessUi>
 ```
 
 `DataTable` bekommt `McpTableProps` aus derselben Datei: Spalten, Zeilen, eine Beschriftung, den Text für keine Zeilen, und mit `query` und `pages` sortiert, filtert und blättert der Server die Liste. Ihre `filters` kommen als Daten, `McpTableFilter`, eine Auswahl unter Optionen oder ein Tag, damit deine Tabelle sie mit ihren eigenen Filtern zeichnet. Außerdem brauchen die Seiten `react` 19 und `@inertiajs/react` 3.
 
-Nach einer Änderung flasht das Paket einen Toast, `flash.toast`, dessen `message` ein Schlüssel seiner Texte ist, etwa `mcp.tokens.revoked`. Ein Toast erscheint auf der Seite, zu der die Änderung führt, deshalb liegen nur die Texte der Toasts in `@/vendor/mcp/toasts` (`toasts`, nach Sprache), klein genug, um mit jeder Seite zu laden; die übrigen Texte kommen mit den Seiten. Schlag den Schlüssel eines Toasts dort nach, wenn deine Übersetzungen keinen haben.
+Nach einer Änderung flasht das Paket einen Toast, `flash.toast`, dessen `message` ein Schlüssel seiner Texte ist, etwa `mcp-access.tokens.revoked`. Ein Toast erscheint auf der Seite, zu der die Änderung führt, deshalb liegen nur die Texte der Toasts in `@/vendor/mcp-access/toasts` (`toasts`, nach Sprache), klein genug, um mit jeder Seite zu laden; die übrigen Texte kommen mit den Seiten. Schlag den Schlüssel eines Toasts dort nach, wenn deine Übersetzungen keinen haben.
 
-Neben den Seiten für Tokens, Protokoll und Einstellungen hat `vendor/mcp/components/McpTokens` den `McpTokensSection`, die eigenen Tokens eines Benutzers mit einem Dialog für ein neues und dem neuen, einmal gezeigt, und `McpTokenList` für die Liste eines Administrators. `vendor/mcp/components/McpActions` hat `McpActionLog`, das Protokoll dessen, was Tokens getan haben, und `McpActionsSection`, die letzten eigenen Einträge eines Benutzers. Das Paket bringt seine Texte auf Deutsch und Englisch mit (`vendor/mcp/i18n`); jeden Text kannst du unter demselben Schlüssel in den Übersetzungen überschreiben, die deine Seiten teilen.
+Neben den Seiten für Tokens, Protokoll und Einstellungen hat `vendor/mcp-access/components/McpTokens` den `McpTokensSection`, die eigenen Tokens eines Benutzers mit einem Dialog für ein neues und dem neuen, einmal gezeigt, und `McpTokenList` für die Liste eines Administrators. `vendor/mcp-access/components/McpActions` hat `McpActionLog`, das Protokoll dessen, was Tokens getan haben, und `McpActionsSection`, die letzten eigenen Einträge eines Benutzers. Das Paket bringt seine Texte auf Deutsch und Englisch mit (`vendor/mcp-access/i18n`); jeden Text kannst du unter demselben Schlüssel in den Übersetzungen überschreiben, die deine Seiten teilen.
 
 ## Der Endpunkt
 
@@ -262,12 +262,12 @@ In URLs und Filtern steht ein Inhaber als `<art>:<id>`, etwa `user:5`.
 
 | Befehl | Was er tut |
 | --- | --- |
-| `laravel mcp:issue-token <benutzer> <name> --area <bereich>… [--expires month\|quarter\|year\|never] [--read-only]` | Gibt einem Benutzer ein Token und zeigt es einmal. |
-| `laravel mcp:tokens [--user <benutzer>]` | Listet die Tokens, das neueste zuerst. |
-| `laravel mcp:revoke-token <id>` | Widerruft ein Token. |
-| `laravel mcp:log [--limit <n>]` | Zeigt die letzten Einträge des Protokolls. |
-| `laravel mcp:enable` / `laravel mcp:disable` | Schaltet MCP an oder aus. |
-| `laravel mcp:ui` | Schreibt die Seiten nach `resources/js` (mit `ui`). |
+| `laravel mcp-access:issue-token <benutzer> <name> --area <bereich>… [--expires month\|quarter\|year\|never] [--read-only]` | Gibt einem Benutzer ein Token und zeigt es einmal. |
+| `laravel mcp-access:tokens [--user <benutzer>]` | Listet die Tokens, das neueste zuerst. |
+| `laravel mcp-access:revoke-token <id>` | Widerruft ein Token. |
+| `laravel mcp-access:log [--limit <n>]` | Zeigt die letzten Einträge des Protokolls. |
+| `laravel mcp-access:enable` / `laravel mcp-access:disable` | Schaltet MCP an oder aus. |
+| `laravel mcp-access:ui` | Schreibt die Seiten nach `resources/js` (mit `ui`). |
 
 Ein Token aus der Konsole erreicht nicht mehr, als sein Benutzer darf, wie eines von einer Seite.
 
@@ -279,7 +279,7 @@ Lass das Feature `ui` aus: Endpunkt und Werkzeuge brauchen es nicht, die Routen 
 use laravel::auth::Auth;
 use laravel::prelude::*;
 use laravel::view::{View, data, view};
-use laravel_rust_mcp::{Expiry, NewToken, issue, tokens_of};
+use laravel_rust_mcp_access::{Expiry, NewToken, issue, tokens_of};
 
 pub async fn index(auth: Auth<User>) -> laravel::Result<View> {
     let me = auth.user().await?.or_abort(401)?;
@@ -302,7 +302,7 @@ Für die Tokens aller und das Protokoll nehmen `oversight::tokens::list` und `ov
 
 ## Aktualisieren
 
-Nach `cargo update` mit `ui` `laravel mcp:ui` ausführen, damit die Seiten in `resources/js` zur neuen Version passen; `assert_ui_current` scheitert, bis das geschehen ist.
+Nach `cargo update` mit `ui` `laravel mcp-access:ui` ausführen, damit die Seiten in `resources/js` zur neuen Version passen; `assert_ui_current` scheitert, bis das geschehen ist.
 
 ## Grenzen
 

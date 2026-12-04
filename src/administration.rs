@@ -3,7 +3,7 @@
 //!
 //! A client that asks for JSON gets JSON: the switches, and after a change the switches as stored. Without the `ui`
 //! feature every client gets JSON. With it, a browser gets the page, and after a change the page again with
-//! `flash.toast`: `{ "type": "success", "message": "mcp.settings.saved" }`, a key of the package's own wording for the
+//! `flash.toast`: `{ "type": "success", "message": "mcp-access.settings.saved" }`, a key of the package's own wording for the
 //! application to translate and show.
 //!
 //! These routes are not behind the switch they change, so MCP can be switched on again where it was switched off.
@@ -81,7 +81,7 @@ pub async fn show(
     #[cfg(feature = "ui")]
     if !request.wants_json() {
         return Ok(inertia::render(
-            "vendor/mcp/Settings",
+            "vendor/mcp-access/Settings",
             props! {
                 enabled => switches.enabled,
                 areas => switches.areas,
@@ -122,7 +122,7 @@ pub async fn update(input: ValidRequest<SwitchedSettings>) -> laravel::Result<Re
             "toast",
             Toast {
                 r#type: "success",
-                message: "mcp.settings.saved",
+                message: "mcp-access.settings.saved",
             },
         )?;
         return Ok(redirect!(show).into_response());

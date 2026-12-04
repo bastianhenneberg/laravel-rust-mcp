@@ -5,7 +5,7 @@ use laravel::feature;
 use laravel::model::{create, update};
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
-use laravel_rust_mcp::{AreaState, McpAction, McpSettings, McpToken, Outcome, prune};
+use laravel_rust_mcp_access::{AreaState, McpAction, McpSettings, McpToken, Outcome, prune};
 use serde_json::Value;
 
 const VERSION_META: &str = "io.modelcontextprotocol/protocolVersion";
@@ -161,7 +161,7 @@ async fn switched_off_no_tool_answers_tokens_are_still_revoked_and_the_areas_sta
     .save()
     .await?;
 
-    feature::deactivate(laravel_rust_mcp::endpoint).await?;
+    feature::deactivate(laravel_rust_mcp_access::endpoint).await?;
     rpc(&app, &token, "tools/list", json!({})).await.assert_not_found();
     rpc(&app, &token, "tools/call", json!({ "name": "notes_list" }))
         .await
@@ -179,7 +179,7 @@ async fn switched_off_no_tool_answers_tokens_are_still_revoked_and_the_areas_sta
         .assert_no_content();
     assert!(McpToken::find(spare_id).await?.is_none());
 
-    feature::activate(laravel_rust_mcp::endpoint).await?;
+    feature::activate(laravel_rust_mcp_access::endpoint).await?;
     assert_eq!(listed(&app, &token).await, ["notes_list", "notes_add"]);
     rpc(&app, &spare, "tools/list", json!({})).await.assert_unauthorized();
 
@@ -246,7 +246,7 @@ async fn older_clients_begin_with_initialize_and_newer_ones_discover(app: Applic
         .json()["result"]
             .clone();
         assert_eq!(result["protocolVersion"], answered);
-        assert_eq!(result["serverInfo"]["name"], "laravel-rust-mcp");
+        assert_eq!(result["serverInfo"]["name"], "laravel-rust-mcp-access");
         assert!(result["capabilities"]["tools"].is_object());
         assert!(result.get("resultType").is_none());
     }
@@ -447,9 +447,9 @@ async fn a_tool_does_its_work_and_every_write_is_logged(app: Application) -> lar
         Some(&json!("The body field is required."))
     );
     for (body, text) in [
-        ("hidden", "[mcp.not_found] Not found."),
-        ("forbidden", "[mcp.forbidden] You may not do that."),
-        ("boom", "[mcp.failed] Something went wrong."),
+        ("hidden", "[mcp-access.not_found] Not found."),
+        ("forbidden", "[mcp-access.forbidden] You may not do that."),
+        ("boom", "[mcp-access.failed] Something went wrong."),
     ] {
         let refused = call(&app, &token, "notes_add", json!({ "body": body })).await;
         assert_eq!(refused.pointer("/result/isError"), Some(&json!(true)));

@@ -5,7 +5,7 @@ mod common;
 use common::User;
 use laravel::model::update;
 use laravel::testing::prelude::*;
-use laravel_rust_mcp::{AreaState, McpSettings, menu};
+use laravel_rust_mcp_access::{AreaState, McpSettings, menu};
 
 async fn admin() -> laravel::Result<User> {
     let mut ada = User::named("Ada").await?;
@@ -106,11 +106,11 @@ fn the_menu_names_the_pages_where_they_are_mounted(_app: Application) {
     let items: Vec<(&str, String)> = menu().into_iter().map(|item| (item.label, item.href)).collect();
 
     assert_eq!(items.len(), 3);
-    assert_eq!(items[0].0, "mcp.overview.tokens_title");
+    assert_eq!(items[0].0, "mcp-access.overview.tokens_title");
     assert!(items[0].1.ends_with("/oversight/mcp/tokens"), "{}", items[0].1);
-    assert_eq!(items[1].0, "mcp.overview.actions_title");
+    assert_eq!(items[1].0, "mcp-access.overview.actions_title");
     assert!(items[1].1.ends_with("/oversight/mcp/actions"), "{}", items[1].1);
-    assert_eq!(items[2].0, "mcp.settings.title");
+    assert_eq!(items[2].0, "mcp-access.settings.title");
     assert!(items[2].1.ends_with("/admin/mcp/settings"), "{}", items[2].1);
-    assert!(menu().iter().all(|item| item.flag == "mcp"));
+    assert!(menu().iter().all(|item| item.flag == "mcp-access"));
 }
