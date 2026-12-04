@@ -51,6 +51,18 @@ pub use ui::assert_ui_current;
 
 laravel::db::migrations!(fn migrations = "database/migrations");
 
+/// The messages of the package's own errors, each with a name to translate it under, such as
+/// `validation.mcp_access_area_closed`.
+///
+/// Translate them by these names, not by their English text, which may change in a patch release; a message added
+/// later joins the list.
+pub const MESSAGES: &[(&str, &str)] = &[
+    ("mcp_access_areas_required", AREAS_REQUIRED),
+    ("mcp_access_area_closed", AREA_CLOSED),
+    ("mcp_access_too_many_tokens", TOO_MANY_TOKENS),
+    ("mcp_access_arguments_unreadable", ARGUMENTS_UNREADABLE),
+];
+
 /// Registers the package's tables, the application's [areas](Area) and its [tools](Tool) for users of type `U`;
 /// add it in the app's `with_providers`.
 pub struct McpAccessServiceProvider<U: McpHolder + 'static> {

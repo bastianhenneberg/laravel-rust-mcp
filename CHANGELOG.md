@@ -4,6 +4,16 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
+## 0.1.1 – unreleased
+
+### Added
+
+- `MESSAGES`, every error of the package with a name to translate it under, such as `mcp_access_area_closed`, so that an application no longer recognises them by their English text.
+
+### Security
+
+- `Issued` no longer shows the plain token in its debug output, and `McpRequest` no longer shows its headers, whose `Authorization` carries the token: a `{:?}` or `tracing::debug!(?request)` in a tool wrote it into the log. Neither shows the hash of the token's secret either; `McpToken`'s own debug output still does, as its type is part of the model's public API (the hash opens nothing).
+
 ## 0.1.0 – 2026-12-04
 
 First release. The package grew inside an application and moved into a repository of its own.

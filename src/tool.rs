@@ -9,7 +9,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::area::{Area, McpHolder};
-use crate::token::McpToken;
+use crate::token::{Logged, McpToken};
 
 /// What [`Tool::call`] returns: the tool's result as JSON, which the client gets as text and as structured content.
 pub type Called<'a> = Pin<Box<dyn Future<Output = laravel::Result<Value>> + Send + 'a>>;
@@ -81,7 +81,9 @@ impl Effect {
 ///
 /// A tool takes from it what a handler would take as an extractor, such as the password broker to send a link, and asks
 /// the token what it may do beyond its own area, such as an opt-in area the tool's checks depend on.
-#[derive(Debug)]
+///
+/// Its debug output shows the method, the path and the token, but no header, since `Authorization` carries the token
+/// itself, and no hash of the token's secret.
 pub struct McpRequest {
     parts: Parts,
     token: McpToken,
@@ -110,6 +112,16 @@ impl McpRequest {
         T::from_request_parts(&mut self.parts.clone(), &())
             .await
             .map_err(Into::into)
+    }
+}
+
+impl fmt::Debug for McpRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("McpRequest")
+            .field("method", &self.parts.method)
+            .field("path", &self.parts.uri.path())
+            .field("token", &Logged(&self.token))
+            .finish_non_exhaustive()
     }
 }
 
@@ -149,7 +161,7 @@ impl<U: McpHolder> fmt::Debug for Tools<U> {
 }
 
 /// The error under `arguments` when they don't fit the tool's schema, such as text where a number belongs.
-/// Translate it by this text.
+/// Listed in [`MESSAGES`](crate::MESSAGES).
 pub const ARGUMENTS_UNREADABLE: &str = "The arguments don't fit the tool's schema.";
 
 /// A tool's arguments as `T`, checked by `T`'s rules as a form would be.

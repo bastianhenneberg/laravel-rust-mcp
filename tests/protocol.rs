@@ -232,7 +232,10 @@ async fn an_area_switched_off_or_to_reading_keeps_its_tools_from_every_token(app
         .assert_json(json!({ "error": { "code": -32602, "message": "Unknown tool: admin_users_count" } }));
 
     switched(AreaState::ReadOnly, AreaState::On).save().await?;
-    assert_eq!(listed(&app, &everything).await, ["notes_list", "admin_users_count"]);
+    assert_eq!(
+        listed(&app, &everything).await,
+        ["notes_list", "admin_users_count", "admin_request_shown"]
+    );
     rpc(
         &app,
         &everything,
@@ -243,12 +246,15 @@ async fn an_area_switched_off_or_to_reading_keeps_its_tools_from_every_token(app
     .assert_json(json!({ "error": { "code": -32602, "message": "Unknown tool: notes_add" } }));
     assert_eq!(Note::query().count().await?, 0);
     // A token that may only read stays at reading where the area is on...
-    assert_eq!(listed(&app, &reading).await, ["notes_list", "admin_users_count"]);
+    assert_eq!(
+        listed(&app, &reading).await,
+        ["notes_list", "admin_users_count", "admin_request_shown"]
+    );
 
     switched(AreaState::On, AreaState::On).save().await?;
     assert_eq!(
         listed(&app, &everything).await,
-        ["notes_list", "notes_add", "admin_users_count"]
+        ["notes_list", "notes_add", "admin_users_count", "admin_request_shown"]
     );
 
     Ok(())
@@ -529,7 +535,7 @@ async fn a_token_sees_only_the_tools_of_its_areas_that_its_user_may_use(app: App
     let everything = boss.token(&["notes", "admin"], false).await?;
     assert_eq!(
         listed(&app, &everything).await,
-        ["notes_list", "notes_add", "admin_users_count"]
+        ["notes_list", "notes_add", "admin_users_count", "admin_request_shown"]
     );
     assert_eq!(
         listed(&app, &boss.token(&["notes"], false).await?).await,
@@ -648,6 +654,28 @@ async fn a_tool_does_its_work_and_every_write_is_logged(app: Application) -> lar
     // A revoked token's entries stay, still naming it...
     McpToken::query().delete().await?;
     assert_eq!(McpAction::find_or_fail(log[0].id).await?.token_id, None);
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn a_tool_that_logs_its_request_shows_no_token(app: Application) -> laravel::Result<()> {
+    let mut boss = User::named("Boss").await?;
+    update!(boss { is_admin: true }).await?;
+    let token = boss.token(&["admin"], false).await?;
+
+    let answer = rpc(&app, &token, "tools/call", json!({ "name": "admin_request_shown" }))
+        .await
+        .json();
+    let shown = answer
+        .pointer("/result/structuredContent/request")
+        .and_then(Value::as_str)
+        .unwrap();
+
+    let secret = token.rsplit('_').next().unwrap();
+    assert!(!shown.contains(secret), "{shown}");
+    assert!(!shown.contains("secret_hash"), "{shown}");
+    assert!(shown.contains(r#"path: "/mcp""#), "{shown}");
 
     Ok(())
 }

@@ -1,4 +1,4 @@
-use std::fmt::Write;
+use std::fmt::{self, Write};
 
 use laravel::db::Json;
 use laravel::model::{create, model};
@@ -14,15 +14,15 @@ use unicode_general_category::{GeneralCategory, get_general_category};
 use crate::area::{Area, Areas, McpHolder};
 use crate::settings::McpSettings;
 
-/// The error under `areas` when a new token would reach none. Translate it by this text.
+/// The error under `areas` when a new token would reach none. Listed in [`MESSAGES`](crate::MESSAGES).
 pub const AREAS_REQUIRED: &str = "Choose at least one area.";
 
 /// The error under `areas` when a new token would reach an area its owner can't use, one switched off, or one the
-/// application doesn't declare. Translate it by this text.
+/// application doesn't declare. Listed in [`MESSAGES`](crate::MESSAGES).
 pub const AREA_CLOSED: &str = "You have no access to this area.";
 
-/// The error under `name` when its holder already has as many working tokens as the [`TokenLimit`] allows. Translate
-/// it by this text.
+/// The error under `name` when its holder already has as many working tokens as the [`TokenLimit`] allows. Listed in
+/// [`MESSAGES`](crate::MESSAGES).
 pub const TOO_MANY_TOKENS: &str = "There are as many tokens as allowed. Revoke one first.";
 
 /// How many working tokens a holder may have at once, [`TokenLimit::DEFAULT`] unless the application [sets
@@ -235,13 +235,40 @@ pub struct NewToken {
     pub areas: Vec<String>,
 }
 
-/// A token just made, with the one copy of its secret there will ever be.
-#[derive(Debug)]
+/// A token just made, with the one copy of its secret there will ever be. Its debug output hides `plain` and the
+/// hash.
 pub struct Issued {
     /// The token as stored.
     pub token: McpToken,
     /// The whole token for the client, `cm_<id>_<secret>`. Show it once; it can't be read again.
     pub plain: String,
+}
+
+impl fmt::Debug for Issued {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Issued")
+            .field("token", &Logged(&self.token))
+            .field("plain", &"[redacted]")
+            .finish()
+    }
+}
+
+/// A token as debug output shows it where the package writes that output itself: without the hash of its secret.
+pub(crate) struct Logged<'a>(pub(crate) &'a McpToken);
+
+impl fmt::Debug for Logged<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let token = self.0;
+        f.debug_struct("McpToken")
+            .field("id", &token.id)
+            .field("holder_type", &token.holder_type)
+            .field("holder_id", &token.holder_id)
+            .field("name", &token.name)
+            .field("read_only", &token.read_only)
+            .field("areas", &token.areas.0)
+            .field("expires_at", &token.expires_at)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Makes `user` a token reaching `new.areas`. Prove first that whoever asks is the user, such as with their password:

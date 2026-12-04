@@ -246,7 +246,7 @@ A holder appears in URLs and filters as `<kind>:<id>`, such as `user:5`.
 
 ## Tokens
 
-`issue(&user, NewToken { .. })` makes a token and returns it once in plain text as `cm_<id>_<secret>`. Prove first that whoever asks is the user, such as with their password. The errors of `issue` are the texts `AREAS_REQUIRED`, `AREA_CLOSED` and `TOO_MANY_TOKENS`; translate them by these texts. `tokens_of(&user)` lists a user's tokens, and `ListedToken` is a token as a page shows it, with the URL that revokes it.
+`issue(&user, NewToken { .. })` makes a token and returns it once in plain text as `cm_<id>_<secret>`. Prove first that whoever asks is the user, such as with their password. The errors of `issue` are the texts `AREAS_REQUIRED`, `AREA_CLOSED` and `TOO_MANY_TOKENS`. `MESSAGES` lists every error of the package with a name, such as `mcp_access_area_closed`; translate them by these names, since the English text may change in a patch release. `Issued` keeps the token out of its debug output, and `McpRequest` keeps out its headers, so neither shows it in a log line. `tokens_of(&user)` lists a user's tokens, and `ListedToken` is a token as a page shows it, with the URL that revokes it.
 
 ## The routes
 

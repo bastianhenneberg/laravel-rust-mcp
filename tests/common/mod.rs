@@ -219,6 +219,35 @@ impl Tool<User> for CountUsers {
     }
 }
 
+/// Answers with its request as `{:?}` shows it, such as in a log line.
+pub struct ShowRequest;
+
+impl Tool<User> for ShowRequest {
+    fn name(&self) -> &'static str {
+        "admin_request_shown"
+    }
+
+    fn area(&self) -> Area {
+        ADMIN
+    }
+
+    fn effect(&self) -> Effect {
+        Effect::Reads
+    }
+
+    fn description(&self, _: &User) -> String {
+        "Shows the request.".to_owned()
+    }
+
+    fn input_schema(&self) -> Value {
+        json!({ "type": "object", "properties": {} })
+    }
+
+    fn call<'a>(&'a self, _: &'a User, _: Value, request: &'a McpRequest) -> Called<'a> {
+        Box::pin(async move { Ok(json!({ "request": format!("{request:?}") })) })
+    }
+}
+
 #[cfg(feature = "ui")]
 pub struct Pages;
 
@@ -317,7 +346,12 @@ pub fn configure_with(
             auth.session::<model::Users<User>>();
         })
         .with_providers(|providers| {
-            let tools: [Arc<dyn Tool<User>>; 3] = [Arc::new(ListNotes), Arc::new(AddNote), Arc::new(CountUsers)];
+            let tools: [Arc<dyn Tool<User>>; 4] = [
+                Arc::new(ListNotes),
+                Arc::new(AddNote),
+                Arc::new(CountUsers),
+                Arc::new(ShowRequest),
+            ];
             // A small limit, so that a test reaches it in a few tokens...
             providers.add(answer(
                 McpAccessServiceProvider::new([NOTES, ADMIN], tools).max_tokens_per_holder(3),

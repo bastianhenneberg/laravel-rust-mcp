@@ -5,8 +5,8 @@ use laravel::model::update;
 use laravel::testing::prelude::*;
 use laravel::validation::InvalidInput;
 use laravel_rust_mcp_access::{
-    AREA_CLOSED, AREAS_REQUIRED, AreaState, Areas, Expiry, ListedToken, McpSettings, McpToken, NewToken, OfferedArea,
-    TOO_MANY_TOKENS, TokenLimit, USER, has_tokens, issue, revoke_all_of, tokens_of,
+    AREA_CLOSED, AREAS_REQUIRED, ARGUMENTS_UNREADABLE, AreaState, Areas, Expiry, ListedToken, MESSAGES, McpSettings,
+    McpToken, NewToken, OfferedArea, TOO_MANY_TOKENS, TokenLimit, USER, has_tokens, issue, revoke_all_of, tokens_of,
 };
 
 fn new_token(areas: &[&str]) -> NewToken {
@@ -34,6 +34,35 @@ async fn a_token_is_found_by_its_id_and_keeps_only_a_hash_of_its_secret(_app: Ap
     assert_eq!(stored.areas.0, ["notes"]);
 
     Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn a_new_tokens_debug_output_shows_neither_its_secret_nor_the_hash(_app: Application) -> laravel::Result<()> {
+    let ada = User::named("Ada").await?;
+    let issued = issue(&ada, new_token(&["notes"])).await?;
+    let secret = issued.plain.rsplit('_').next().unwrap();
+
+    let shown = format!("{issued:?}");
+
+    assert!(!shown.contains(secret), "{shown}");
+    assert!(!shown.contains("secret_hash"), "{shown}");
+    assert!(shown.contains(r#"plain: "[redacted]""#), "{shown}");
+    assert!(shown.contains(&format!("id: {}", issued.token.id)), "{shown}");
+
+    Ok(())
+}
+
+#[test]
+fn every_error_is_listed_once_under_a_name_of_its_own() {
+    assert_eq!(
+        MESSAGES,
+        [
+            ("mcp_access_areas_required", AREAS_REQUIRED),
+            ("mcp_access_area_closed", AREA_CLOSED),
+            ("mcp_access_too_many_tokens", TOO_MANY_TOKENS),
+            ("mcp_access_arguments_unreadable", ARGUMENTS_UNREADABLE),
+        ]
+    );
 }
 
 #[laravel::test(app = common::create)]

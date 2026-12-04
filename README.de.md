@@ -246,7 +246,7 @@ In URLs und Filtern steht ein Inhaber als `<art>:<id>`, etwa `user:5`.
 
 ## Tokens
 
-`issue(&user, NewToken { .. })` macht ein Token und gibt es einmal im Klartext zurück, als `cm_<id>_<geheimnis>`. Stelle vorher fest, dass der Fragende der Benutzer ist, etwa mit seinem Passwort. Die Fehler von `issue` sind die Texte `AREAS_REQUIRED`, `AREA_CLOSED` und `TOO_MANY_TOKENS`; übersetze sie über diese Texte. `tokens_of(&user)` listet die Tokens eines Benutzers, und `ListedToken` ist ein Token, wie eine Seite es zeigt, mit der URL, die es widerruft.
+`issue(&user, NewToken { .. })` macht ein Token und gibt es einmal im Klartext zurück, als `cm_<id>_<geheimnis>`. Stelle vorher fest, dass der Fragende der Benutzer ist, etwa mit seinem Passwort. Die Fehler von `issue` sind die Texte `AREAS_REQUIRED`, `AREA_CLOSED` und `TOO_MANY_TOKENS`. `MESSAGES` führt jeden Fehler des Pakets mit einem Namen auf, etwa `mcp_access_area_closed`; übersetze über diese Namen, denn der englische Text darf sich in einem Patch ändern. `Issued` lässt das Token aus seiner Debug-Ausgabe weg und `McpRequest` seine Header, sodass keins von beiden es in eine Logzeile schreibt. `tokens_of(&user)` listet die Tokens eines Benutzers, und `ListedToken` ist ein Token, wie eine Seite es zeigt, mit der URL, die es widerruft.
 
 ## Die Routen
 
