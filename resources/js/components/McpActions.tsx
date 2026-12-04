@@ -14,6 +14,10 @@ export interface McpActionEntry {
     holder: string;
     /** Where to see them, while they are still there and whoever looks may. */
     holder_href: string | null;
+    /** What the holder is, when it isn't a user, such as a service account. */
+    holder_kind?: string | null;
+    /** Done to the holder in the browser by a person, rather than through one of its tokens. */
+    via_browser?: boolean;
     token: string;
     tool: string;
     arguments: Record<string, unknown>;
@@ -86,14 +90,18 @@ export function McpActionLog({
                   {
                       id: 'holder',
                       header: t('mcp.actions.columns.holder'),
-                      cell: (action: McpActionEntry) =>
-                          action.holder_href ? (
-                              <Link href={action.holder_href} className="underline underline-offset-4">
-                                  {action.holder}
-                              </Link>
-                          ) : (
-                              action.holder
-                          ),
+                      cell: (action: McpActionEntry) => (
+                          <span className="flex flex-wrap items-center gap-2">
+                              {action.holder_href ? (
+                                  <Link href={action.holder_href} className="underline underline-offset-4">
+                                      {action.holder}
+                                  </Link>
+                              ) : (
+                                  action.holder
+                              )}
+                              {action.holder_kind && <Badge variant="outline">{action.holder_kind}</Badge>}
+                          </span>
+                      ),
                   },
               ]
             : []),
@@ -115,7 +123,7 @@ export function McpActionLog({
             id: 'token',
             header: t('mcp.actions.columns.token'),
             showFrom: 'md',
-            cell: (action) => action.token,
+            cell: (action) => (action.via_browser ? t('mcp.actions.via_browser') : action.token),
         },
         {
             id: 'arguments',

@@ -173,10 +173,17 @@ async fn tokens_are_listed_newest_first_with_what_they_reach(_app: Application) 
 
     // Among everyone's tokens it says whose it is, and whoever may only look gets no way to revoke it...
     let theirs = ListedToken::new(tokens[0].clone(), &areas, "/revoke".to_owned())
-        .held_by("Ada".to_owned(), Some("/users/1".to_owned()))
+        .held_by(
+            "Importer".to_owned(),
+            Some("/service-accounts/1".to_owned()),
+            Some("Service account".to_owned()),
+        )
         .locked();
     let theirs = serde_json::to_value(theirs)?;
-    assert_eq!(theirs["holder"], json!({ "name": "Ada", "href": "/users/1" }));
+    assert_eq!(
+        theirs["holder"],
+        json!({ "name": "Importer", "href": "/service-accounts/1", "kind": "Service account" })
+    );
     assert_eq!(theirs["revoke"], json!(null));
 
     Ok(())

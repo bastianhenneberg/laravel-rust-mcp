@@ -19,9 +19,9 @@ pub struct McpAction {
     pub holder_id: i64,
     /// Their name at the time, readable after they are gone.
     pub holder_name: String,
-    /// The token, until it is revoked.
+    /// The token, until it is revoked; none for a change in the browser.
     pub token_id: Option<i64>,
-    /// The token's name when it made the call.
+    /// The token's name when it made the call; empty for a change in the browser.
     pub token_name: String,
     /// The tool, such as `users_update`.
     pub tool: String,
@@ -29,8 +29,23 @@ pub struct McpAction {
     pub arguments: Json<Value>,
     /// How it ended.
     pub outcome: Outcome,
+    /// Where it came from.
+    #[default]
+    pub source: Source,
     /// When.
     pub created_at: Timestamp,
+}
+
+/// Where a logged change came from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, serde::Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum Source {
+    /// A call through a token.
+    #[default]
+    Mcp,
+    /// A page of the application, for a change the application wants in the log as well, such as one to an account
+    /// that works only through tokens. See [`record_from_browser`].
+    Web,
 }
 
 /// How a call ended.
@@ -63,6 +78,43 @@ pub(crate) async fn record(
         tool: tool.to_owned(),
         arguments: Json(arguments.clone()),
         outcome,
+        created_at: laravel::now().timestamp(),
+    })
+    .await?;
+
+    Ok(())
+}
+
+/// Logs a change made in the browser to `holder`, such as setting up a service account or issuing it a token, as
+/// `action` with `arguments`, under the name of `by`, who made it. Whoever reads the log then sees what happened to
+/// an account that otherwise only acts through tokens. Keep secrets out of `arguments`.
+///
+/// # Errors
+///
+/// When the entry can't be written.
+pub async fn record_from_browser(
+    by: &impl McpHolder,
+    holder: &impl McpHolder,
+    action: &str,
+    arguments: Value,
+) -> laravel::Result<()> {
+    let mut arguments = arguments;
+    if let Some(fields) = arguments.as_object_mut() {
+        fields.insert(
+            "by".to_owned(),
+            json!({ "kind": by.holder_kind(), "id": by.mcp_holder_id(), "name": by.holder_name() }),
+        );
+    }
+    create!(McpAction {
+        holder_type: holder.holder_kind(),
+        holder_id: holder.mcp_holder_id(),
+        holder_name: holder.holder_name(),
+        token_id: None::<i64>,
+        token_name: "",
+        tool: action.to_owned(),
+        arguments: Json(arguments),
+        outcome: Outcome::Done,
+        source: Source::Web,
         created_at: laravel::now().timestamp(),
     })
     .await?;

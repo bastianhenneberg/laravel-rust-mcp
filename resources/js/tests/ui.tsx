@@ -5,9 +5,10 @@ import { type McpComponents, type McpTableProps, McpUi } from '../ui';
 // Plain elements in place of the application's components: the tests check the package's components, not how an
 // application draws them...
 const components: McpComponents = {
-    FormSection: ({ title, children }) => (
+    FormSection: ({ title, description, children }) => (
         <section>
             <h2>{title}</h2>
+            {description && <p>{description}</p>}
             {children}
         </section>
     ),

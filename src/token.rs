@@ -338,6 +338,7 @@ struct ListedArea {
 struct ListedHolder {
     name: String,
     href: Option<String>,
+    kind: Option<String>,
 }
 
 impl ListedToken {
@@ -369,11 +370,12 @@ impl ListedToken {
         }
     }
 
-    /// As listed among the tokens of everyone: with whose it is, under `name`, and where to see them, if anywhere.
+    /// As listed among the tokens of everyone: with whose it is, under `name`, where to see them, if anywhere, and
+    /// what they are, such as "Service account", when the application has more than one kind of holder.
     #[must_use]
-    pub fn held_by(self, name: String, href: Option<String>) -> Self {
+    pub fn held_by(self, name: String, href: Option<String>, kind: Option<String>) -> Self {
         Self {
-            holder: Some(ListedHolder { name, href }),
+            holder: Some(ListedHolder { name, href, kind }),
             ..self
         }
     }

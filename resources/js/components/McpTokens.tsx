@@ -33,7 +33,7 @@ export interface McpToken {
     /** Where to revoke it; none for whoever may only look. */
     revoke: string | null;
     /** Whose it is, among everyone's tokens, and where to see them. */
-    holder?: { name: string; href: string | null };
+    holder?: { name: string; href: string | null; kind?: string | null };
 }
 
 /** What the page that lets users make tokens hands to `McpTokensSection`. */
@@ -64,8 +64,19 @@ const EXPIRY_NAMES: Record<Expiry, MessageKey> = {
     never: 'mcp.tokens.expiries.never',
 };
 
-/** The user's own tokens: the list, making a new one, and the new one shown once. */
-export function McpTokensSection({ mcp }: { mcp: McpSection }) {
+/**
+ * Tokens of one holder: the list, making a new one, and the new one shown once. The user's own by default; another
+ * holder's page, such as a service account's, names them itself.
+ */
+export function McpTokensSection({
+    mcp,
+    title,
+    description,
+}: {
+    mcp: McpSection;
+    title?: string;
+    description?: string;
+}) {
     const { FormSection, FormActions, Button, FieldDescription, CopyButton } = useComponents();
     const { t } = useTranslation();
     const flashed = (usePage() as { flash?: { mcp_token?: Shown } }).flash?.mcp_token;
@@ -75,7 +86,11 @@ export function McpTokensSection({ mcp }: { mcp: McpSection }) {
     const shown = seen !== mcp.tokens ? flashed : undefined;
 
     return (
-        <FormSection id="mcp" title={t('mcp.tokens.title')} description={t('mcp.tokens.description')}>
+        <FormSection
+            id="mcp"
+            title={title ?? t('mcp.tokens.title')}
+            description={description ?? t('mcp.tokens.description')}
+        >
             {shown && (
                 <div className="grid gap-4">
                     <p className="text-sm font-medium">{t('mcp.tokens.shown_title', { name: shown.name })}</p>
@@ -145,14 +160,18 @@ export function McpTokenList({
                   {
                       id: 'holder',
                       header: t('mcp.tokens.columns.holder'),
-                      cell: ({ holder }: McpToken) =>
-                          holder?.href ? (
-                              <Link href={holder.href} className="underline underline-offset-4">
-                                  {holder.name}
-                              </Link>
-                          ) : (
-                              holder?.name
-                          ),
+                      cell: ({ holder }: McpToken) => (
+                          <span className="flex flex-wrap items-center gap-2">
+                              {holder?.href ? (
+                                  <Link href={holder.href} className="underline underline-offset-4">
+                                      {holder.name}
+                                  </Link>
+                              ) : (
+                                  holder?.name
+                              )}
+                              {holder?.kind && <Badge variant="outline">{holder.kind}</Badge>}
+                          </span>
+                      ),
                   },
               ]
             : []),

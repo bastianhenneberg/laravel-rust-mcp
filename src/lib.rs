@@ -27,7 +27,7 @@ use laravel::http::middleware::LimitBody;
 use laravel::prelude::*;
 
 pub use area::{Area, Areas, McpHolder, OfferedArea, USER};
-pub use audit::{McpAction, Outcome, SecretFields, prune};
+pub use audit::{McpAction, Outcome, SecretFields, Source, prune, record_from_browser};
 pub use settings::{AreaState, McpSettings};
 pub use token::{
     AREA_CLOSED, AREAS_REQUIRED, CONNECTED_WITHIN_MINUTES, Expiry, Issued, ListedToken, McpToken, NewToken, has_tokens,

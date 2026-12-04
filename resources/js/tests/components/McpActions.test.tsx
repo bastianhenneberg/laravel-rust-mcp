@@ -56,6 +56,22 @@ describe.each(['de', 'en'])('MCP actions (%s)', (locale) => {
         expect(screen.queryByText(/Ada Lovelace/)).toBeNull();
     });
 
+    it('tells a service account apart and what a person did to it in the browser', () => {
+        const browser: McpActionEntry = {
+            ...done,
+            id: 3,
+            holder: 'Import',
+            holder_kind: 'Service account',
+            via_browser: true,
+            token: '',
+            tool: 'service_accounts_update',
+        };
+        renderIn(<McpActionLog actions={[browser]} holders />);
+
+        expect(screen.getByText('Service account')).toBeTruthy();
+        expect(screen.getByText(t('via_browser'))).toBeTruthy();
+    });
+
     it('names whose token it was among everyone’s, linking those still there', () => {
         renderIn(<McpActionLog actions={[done, denied]} holders />);
 

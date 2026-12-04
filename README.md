@@ -53,6 +53,11 @@ Tokens and log entries keep the holder's kind and key rather than a foreign key,
 an account is gone. Delete an account's tokens with it: call `revoke_all_of(USER, &ids)` wherever accounts are
 deleted.
 
+Users needn't be the only holders. Another kind, such as a service account that works only through tokens,
+implements `McpHolder` too, with its own `holder_kind` and `mcp_holder` answering only for that kind; an enum over
+both kinds, implementing `McpHolder` by asking whichever it is, is then what the endpoint and the tools work with
+(`routes::<Actor>`, `Tool<Actor>`). Nothing asks a holder to sign in: `may_use_mcp` decides alone.
+
 `speaking`, `translate` and `translate_errors` are optional: they run a request in the user's language and
 translate the package's texts (keys such as `mcp.not_found`) and validation messages.
 
@@ -112,6 +117,10 @@ while `true`, `false` and `null` stay, so a switch such as `password_reset` stil
 fields out with `McpServiceProvider::new(..).secret_fields(["iban", "card"])`, matched as parts of a name like Rails
 does. Long texts are shortened and anything above 4 KB is replaced by its size. Call `prune(before)` from a scheduled
 task to delete old entries.
+
+A change a person makes in the browser to a holder who works only through tokens belongs in the same log, so that it
+tells the whole story of that holder: `record_from_browser(&me, &holder, "service_accounts_update", arguments)`
+writes an entry with the source `Web`, no token, and `me` under `by` in its arguments.
 
 ## Tokens
 

@@ -91,6 +91,22 @@ describe.each(['de', 'en'])('MCP tokens (%s)', (locale) => {
         expect(screen.getByRole('button', { name: t('revoke_label', { name: token.name }) })).toBeTruthy();
     });
 
+    it('names another holder’s tokens as its page asks, and tells a service account apart', () => {
+        vi.mocked(usePage).mockReturnValue({
+            props: { locale, errors: {}, translations: {} },
+            flash: {},
+        } as unknown as ReturnType<typeof usePage>);
+        render(<McpTokensSection mcp={mcp} title="Import tokens" description="Only for the import." />, {
+            wrapper: Ui,
+        });
+        expect(screen.getByRole('heading', { name: 'Import tokens' })).toBeTruthy();
+        expect(screen.getByText('Only for the import.')).toBeTruthy();
+
+        const holder = { name: 'Import', href: '/administration/service-accounts/1/edit', kind: 'Service account' };
+        render(<McpTokenList tokens={[{ ...token, id: 9, holder }]} />, { wrapper: Ui });
+        expect(screen.getByText('Service account')).toBeTruthy();
+    });
+
     it('makes a token with the usual areas ticked and the others only on request, after the password', async () => {
         const user = renderSection();
 
