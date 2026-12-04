@@ -583,16 +583,21 @@ async fn the_applications_own_pages_may_call(app: Application) -> laravel::Resul
 }
 
 #[laravel::test(app = common::create)]
-async fn a_token_makes_at_most_120_requests_a_minute(app: Application) -> laravel::Result<()> {
+async fn a_token_makes_at_most_50_requests_a_minute_and_learns_when_to_go_on(app: Application) -> laravel::Result<()> {
     let token = User::named("Ada").await?.token(&["notes"], false).await?;
     app.freeze_time();
 
-    for _ in 0..120 {
+    for _ in 0..50 {
         rpc(&app, &token, "ping", json!({})).await.assert_ok();
     }
 
-    rpc(&app, &token, "ping", json!({})).await.assert_status(429);
+    rpc(&app, &token, "ping", json!({}))
+        .await
+        .assert_status(429)
+        .assert_header("retry-after", "2");
     app.travel(1.seconds());
+    rpc(&app, &token, "ping", json!({})).await.assert_status(429);
+    app.travel(200.milliseconds());
     rpc(&app, &token, "ping", json!({})).await.assert_ok();
 
     Ok(())

@@ -89,8 +89,9 @@ the body), and 2025-11-25 and 2025-06-18 through `initialize`. It offers `tools/
 - A missing, wrong or expired token, or a user who may no longer use MCP, gets `401` with
   `WWW-Authenticate: Bearer realm="mcp"`, the same for every reason. Failed attempts are limited to 30 a minute
   per address.
-- A token makes up to 120 requests a minute and 3,000 an hour. Bodies are limited to 256 KB, and a browser's
-  request from another origin gets `403`.
+- A token makes up to 50 requests a minute, the whole minute at once if need be; past that it gets `429` with
+  `Retry-After`, the seconds until it may go on. Bodies are limited to 256 KB, and a browser's request from another
+  origin gets `403`.
 - A tool the token may not use answers exactly like one that doesn't exist.
 
 ## Tools

@@ -40,8 +40,7 @@ pub(crate) async fn serve<U: McpHolder + 'static>(parts: Parts, request: Request
         return Ok(unauthenticated());
     };
     let holder = format!("{}:{}", user.holder_kind(), user.mcp_holder_id());
-    rate_limit::attempt(&format!("mcp:{holder}:minute"), Limit::per_minute(120)).await??;
-    rate_limit::attempt(&format!("mcp:{holder}:hour"), Limit::per_hour(3_000)).await??;
+    rate_limit::attempt(&format!("mcp:{holder}"), Limit::per_minute(50)).await??;
     let message = serde_json::from_slice::<Value>(request.content().map_or(&[][..], |body| body.as_ref())).ok();
     token.mark_used(client(&request, message.as_ref())).await?;
 
