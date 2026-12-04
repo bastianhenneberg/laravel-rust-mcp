@@ -9,6 +9,7 @@ use laravel::validation::invalid;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
+use unicode_general_category::{GeneralCategory, get_general_category};
 
 use crate::area::{Area, Areas, McpHolder};
 use crate::settings::McpSettings;
@@ -165,32 +166,9 @@ fn shortened(name: &str) -> String {
 
 /// Whether `character` is a format character (Unicode's general category `Cf`), such as a right-to-left override or a
 /// zero width space: invisible, yet able to turn a name around or hide in it, so that a holder could pass their token's
-/// client off as another on the administrator's page. The ranges are Unicode 16.0's.
+/// client off as another on the administrator's page.
 fn is_format(character: char) -> bool {
-    matches!(
-        character,
-        '\u{AD}'
-            | '\u{600}'..='\u{605}'
-            | '\u{61C}'
-            | '\u{6DD}'
-            | '\u{70F}'
-            | '\u{890}'..='\u{891}'
-            | '\u{8E2}'
-            | '\u{180E}'
-            | '\u{200B}'..='\u{200F}'
-            | '\u{202A}'..='\u{202E}'
-            | '\u{2060}'..='\u{2064}'
-            | '\u{2066}'..='\u{206F}'
-            | '\u{FEFF}'
-            | '\u{FFF9}'..='\u{FFFB}'
-            | '\u{110BD}'
-            | '\u{110CD}'
-            | '\u{13430}'..='\u{1343F}'
-            | '\u{1BCA0}'..='\u{1BCA3}'
-            | '\u{1D173}'..='\u{1D17A}'
-            | '\u{E0001}'
-            | '\u{E0020}'..='\u{E007F}'
-    )
+    get_general_category(character) == GeneralCategory::Format
 }
 
 /// How long a new token works.
