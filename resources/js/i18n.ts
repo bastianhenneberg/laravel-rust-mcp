@@ -22,7 +22,7 @@ const en = {
     'mcp.tokens.read_only': 'Read only',
     'mcp.tokens.read_only_hint': 'The token can’t change anything.',
     'mcp.tokens.areas': 'Areas',
-    'mcp.tokens.areas_hint': 'The token reaches only these areas, and only as far as you may yourself.',
+    'mcp.tokens.areas_hint': 'The token reaches only these areas, and only as far as its account may.',
     'mcp.tokens.opt_in_hint': 'Only tick this if the token really needs it.',
     'mcp.tokens.area_closed': 'Switched off for this installation for now.',
     'mcp.tokens.switched_off': 'MCP is switched off for this installation. Your tokens rest until it is back on.',
@@ -64,6 +64,7 @@ const en = {
     'mcp.actions.outcomes.denied': 'Refused',
     'mcp.actions.outcomes.failed': 'Failed',
     'mcp.actions.via_browser': 'In the browser',
+    'mcp.actions.via_browser_by': 'In the browser, by :name',
 } as const;
 
 /** A text of the package, such as `mcp.tokens.title`. */
@@ -87,7 +88,7 @@ const de: Record<MessageKey, string> = {
     'mcp.tokens.read_only': 'Nur lesen',
     'mcp.tokens.read_only_hint': 'Das Token kann nichts ändern.',
     'mcp.tokens.areas': 'Bereiche',
-    'mcp.tokens.areas_hint': 'Das Token reicht nur in diese Bereiche, und nur so weit, wie du selbst darfst.',
+    'mcp.tokens.areas_hint': 'Das Token reicht nur in diese Bereiche, und nur so weit, wie sein Konto darf.',
     'mcp.tokens.opt_in_hint': 'Nur ankreuzen, wenn das Token das wirklich braucht.',
     'mcp.tokens.area_closed': 'Für diese Installation gerade abgeschaltet.',
     'mcp.tokens.switched_off': 'MCP ist für diese Installation abgeschaltet. Deine Tokens ruhen, bis es wieder an ist.',
@@ -129,6 +130,7 @@ const de: Record<MessageKey, string> = {
     'mcp.actions.outcomes.denied': 'Abgelehnt',
     'mcp.actions.outcomes.failed': 'Fehlgeschlagen',
     'mcp.actions.via_browser': 'Im Browser',
+    'mcp.actions.via_browser_by': 'Im Browser, von :name',
 };
 
 export const messages: Record<string, Record<MessageKey, string>> = { en, de };

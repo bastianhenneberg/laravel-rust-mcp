@@ -154,8 +154,9 @@ export function McpTokenList({
             'minute',
         );
 
+    const everyones = tokens.some((token) => token.holder);
     const columns: McpTableColumn<McpToken>[] = [
-        ...(tokens.some((token) => token.holder)
+        ...(everyones
             ? [
                   {
                       id: 'holder',
@@ -224,7 +225,8 @@ export function McpTokenList({
             id: 'created',
             header: t('mcp.tokens.columns.created'),
             sortable: 'desc-first',
-            showFrom: 'lg',
+            // Within an account's page the list has a third less room than in everyone's...
+            showFrom: everyones ? 'lg' : '2xl',
             cell: (token) => date(token.created_at),
         },
         {

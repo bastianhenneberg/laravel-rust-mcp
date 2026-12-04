@@ -18,6 +18,8 @@ export interface McpActionEntry {
     holder_kind?: string | null;
     /** Done to the holder in the browser by a person, rather than through one of its tokens. */
     via_browser?: boolean;
+    /** Who did it in the browser. */
+    by?: string | null;
     token: string;
     tool: string;
     arguments: Record<string, unknown>;
@@ -123,7 +125,13 @@ export function McpActionLog({
             id: 'token',
             header: t('mcp.actions.columns.token'),
             showFrom: 'md',
-            cell: (action) => (action.via_browser ? t('mcp.actions.via_browser') : action.token),
+            cell: (action) => {
+                if (!action.via_browser) {
+                    return action.token;
+                }
+
+                return action.by ? t('mcp.actions.via_browser_by', { name: action.by }) : t('mcp.actions.via_browser');
+            },
         },
         {
             id: 'arguments',

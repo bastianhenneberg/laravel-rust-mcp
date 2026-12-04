@@ -39,7 +39,7 @@ describe.each(['de', 'en'])('MCP actions (%s)', (locale) => {
             props: { locale, errors: {}, translations: {} },
             flash: {},
         } as unknown as ReturnType<typeof usePage>);
-        render(element, { wrapper: Ui });
+        return render(element, { wrapper: Ui });
     }
 
     it('lists the own actions on the profile with their outcome, token and what was given', () => {
@@ -66,10 +66,15 @@ describe.each(['de', 'en'])('MCP actions (%s)', (locale) => {
             token: '',
             tool: 'service_accounts_update',
         };
-        renderIn(<McpActionLog actions={[browser]} holders />);
+        const { unmount } = renderIn(<McpActionLog actions={[browser]} holders />);
 
         expect(screen.getByText('Service account')).toBeTruthy();
         expect(screen.getByText(t('via_browser'))).toBeTruthy();
+        unmount();
+
+        // ...and by whom, when the log says so...
+        renderIn(<McpActionLog actions={[{ ...browser, by: 'Olga' }]} holders />);
+        expect(screen.getByText(t('via_browser_by', { name: 'Olga' }))).toBeTruthy();
     });
 
     it('names whose token it was among everyone’s, linking those still there', () => {
