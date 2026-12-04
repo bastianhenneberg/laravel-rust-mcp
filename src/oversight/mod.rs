@@ -100,6 +100,11 @@ impl HolderIds {
 
 impl Visible {
     /// The condition on a table with `holder_type` and `holder_id` that keeps only what may be seen.
+    /// Only the entries of the holder a filter names; none at all when it names no holder, such as `user:abc`.
+    pub(crate) fn named(holder: &str) -> Condition {
+        Visible::Only(holder.parse().into_iter().collect()).condition()
+    }
+
     pub(crate) fn condition(self) -> Condition {
         match self {
             Visible::Everyone => db::all(Vec::<Condition>::new()),

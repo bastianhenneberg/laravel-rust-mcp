@@ -220,6 +220,44 @@ async fn revoking_what_one_may_see_but_not_change_is_forbidden(app: Application)
 }
 
 #[laravel::test(app = common::create)]
+async fn a_holder_that_is_no_holder_is_not_found(app: Application) -> laravel::Result<()> {
+    let olga = admin("Olga").await?;
+    let ada = User::named("Ada").await?;
+    token_of(&ada).await?;
+    logged(&ada, Source::Mcp, json!({})).await?;
+
+    for path in [
+        "/oversight/mcp/holders/user/abc/tokens".to_owned(),
+        format!("/oversight/mcp/holders/robot/{}/tokens", ada.id),
+        format!("/oversight/mcp/holders/user/{}/tokens", ada.id + 1000),
+    ] {
+        app.delete(path)
+            .header("accept", "application/json")
+            .acting_as(&olga)
+            .await
+            .assert_status(404);
+    }
+    for holder in ["user:abc".to_owned(), format!("robot:{}", ada.id)] {
+        app.get(format!("/oversight/mcp/tokens?holder={holder}"))
+            .header("accept", "application/json")
+            .acting_as(&olga)
+            .await
+            .assert_ok()
+            .assert_json_count_at("tokens", 0);
+        app.get(format!("/oversight/mcp/actions?holder={holder}"))
+            .header("accept", "application/json")
+            .acting_as(&olga)
+            .await
+            .assert_ok()
+            .assert_json_count_at("actions", 0);
+    }
+
+    assert_eq!(McpToken::query().count().await?, 1);
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
 async fn every_token_of_a_holder_is_revoked_at_once(app: Application) -> laravel::Result<()> {
     let olga = admin("Olga").await?;
     let ada = User::named("Ada").await?;

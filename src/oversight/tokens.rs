@@ -104,8 +104,8 @@ async fn within(visible: Condition, filter: &TokenFilter) -> laravel::Result<Pag
     let working = McpToken::expires_at.is_null() | McpToken::expires_at.gt(now);
 
     let mut query = McpToken::query().filter(visible);
-    if let Some(holder) = filter.holder() {
-        query = query.filter(McpToken::holder_type.eq(holder.kind) & McpToken::holder_id.eq(holder.id));
+    if let Some(holder) = &filter.holder {
+        query = query.filter(Visible::named(holder));
     }
     query = match filter.status {
         Some(TokenStatus::Connected) => query.filter(working & McpToken::last_used_at.ge(recently)),

@@ -82,8 +82,8 @@ pub async fn list(visible: Visible, filter: &ActionFilter) -> laravel::Result<Pa
 /// The log entries `visible` keeps, filtered as asked, newest first unless asked otherwise.
 async fn within(visible: Condition, filter: &ActionFilter) -> laravel::Result<Paginator<McpAction>> {
     let mut query = McpAction::query().filter(visible);
-    if let Some(holder) = filter.holder() {
-        query = query.filter(McpAction::holder_type.eq(holder.kind) & McpAction::holder_id.eq(holder.id));
+    if let Some(holder) = &filter.holder {
+        query = query.filter(Visible::named(holder));
     }
     if let Some(token) = filter.token {
         query = query.filter(McpAction::token_id.eq(token));
