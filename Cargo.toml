@@ -9,7 +9,7 @@ repository = "https://github.com/bastianhenneberg/laravel-rust-mcp"
 readme = "README.md"
 keywords = ["laravel", "mcp", "model-context-protocol", "ai", "tokens"]
 categories = ["web-programming", "authentication"]
-include = ["src/**", "database/**", "build.rs", "Cargo.toml", "README.md", "LICENSE", "CHANGELOG.md"]
+include = ["/src/**", "/database/**", "/build.rs", "/Cargo.toml", "/README.md", "/LICENSE", "/CHANGELOG.md"]
 
 # Without a database driver the framework's database crate doesn't build: an application picks one, docs.rs gets
 # Postgres.
