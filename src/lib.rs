@@ -14,6 +14,7 @@
 mod area;
 mod audit;
 mod server;
+mod settings;
 mod token;
 mod tool;
 
@@ -25,8 +26,9 @@ use laravel::foundation::ServiceProvider;
 use laravel::http::middleware::LimitBody;
 use laravel::prelude::*;
 
-pub use area::{Area, Areas, McpHolder, USER};
+pub use area::{Area, Areas, McpHolder, OfferedArea, USER};
 pub use audit::{McpAction, Outcome, prune};
+pub use settings::{AreaState, McpSettings};
 pub use token::{
     AREA_CLOSED, AREAS_REQUIRED, Expiry, Issued, ListedToken, McpToken, NewToken, has_tokens, issue, revoke_all_of,
     tokens_of,

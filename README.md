@@ -56,6 +56,10 @@ deleted.
 `speaking`, `translate` and `translate_errors` are optional: they run a request in the user's language and
 translate the package's texts (keys such as `mcp.not_found`) and validation messages.
 
+The administrator's switches, `McpSettings`, live in the application's feature store under `mcp`, so the
+application needs the `features` table (`laravel::feature::table!()`). MCP may be switched off as a whole, which makes
+the endpoint answer `404`, and each area on, to reading only, or off; tokens stay and work again once switched back.
+
 Add the provider, which brings the `mcp_tokens` and `mcp_actions` tables, and mount the endpoint among the API
 routes, which keep no session and check no CSRF token:
 

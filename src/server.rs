@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use laravel::axum::http::request::Parts;
@@ -14,6 +14,7 @@ use serde_json::{Map, Value};
 
 use crate::area::{Areas, McpHolder};
 use crate::audit::{self, Outcome};
+use crate::settings::{AreaState, McpSettings};
 use crate::token::McpToken;
 use crate::tool::{McpRequest, Tool, Tools};
 
@@ -25,6 +26,11 @@ const VERSION_META: &str = "io.modelcontextprotocol/protocolVersion";
 
 /// Answers every MCP request at the route [`routes`](crate::routes) gives it.
 pub(crate) async fn serve<U: McpHolder + 'static>(parts: Parts, request: Request) -> laravel::Result<Response> {
+    // Switched off, the endpoint is as missing as any unknown path, before it says anything about a token...
+    let settings = McpSettings::current().await?;
+    if !settings.enabled {
+        return Ok(StatusCode::NOT_FOUND.into_response());
+    }
     if !same_origin(&request) {
         return Ok(StatusCode::FORBIDDEN.into_response());
     }
@@ -39,6 +45,7 @@ pub(crate) async fn serve<U: McpHolder + 'static>(parts: Parts, request: Request
 
     let session = Session {
         user,
+        settings,
         tools: Tools::clone(&*laravel::resolve::<Tools<U>>().await?),
         areas: Areas::clone(&*laravel::resolve::<Areas>().await?),
         request: McpRequest::new(parts, token),
@@ -49,6 +56,7 @@ pub(crate) async fn serve<U: McpHolder + 'static>(parts: Parts, request: Request
 
 struct Session<U: McpHolder + 'static> {
     user: U,
+    settings: McpSettings,
     tools: Tools<U>,
     areas: Areas,
     request: McpRequest,
@@ -118,20 +126,31 @@ impl<U: McpHolder + 'static> Session<U> {
         }
     }
 
-    /// The tools this token may use: within its areas, which its user still reaches, and only reading when it may
-    /// only read.
+    /// The tools this token may use: within its areas, which its user still reaches and which are switched on, and
+    /// only reading when it or the area may only read.
     async fn usable(&self) -> Result<Vec<Arc<dyn Tool<U>>>, ErrorData> {
-        let mut reached = HashSet::new();
+        let mut reached = HashMap::new();
         for area in self.areas.iter() {
-            if self.request.token().reaches(area) && self.user.reaches(area).await.map_err(internal)? {
-                reached.insert(area.name);
+            let state = self.settings.area(area);
+            if state != AreaState::Off
+                && self.request.token().reaches(area)
+                && self.user.reaches(area).await.map_err(internal)?
+            {
+                reached.insert(
+                    area.name,
+                    state == AreaState::ReadOnly || self.request.token().read_only,
+                );
             }
         }
 
         Ok(self
             .tools
             .iter()
-            .filter(|tool| reached.contains(tool.area().name) && !(tool.writes() && self.request.token().read_only))
+            .filter(|tool| {
+                reached
+                    .get(tool.area().name)
+                    .is_some_and(|&reading_only| !(tool.writes() && reading_only))
+            })
             .cloned()
             .collect())
     }

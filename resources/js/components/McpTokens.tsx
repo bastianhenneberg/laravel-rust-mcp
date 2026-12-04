@@ -11,12 +11,14 @@ export interface Area {
     name: string;
     label: string;
     preselected: boolean;
+    /** Switched off for now, so no new token may reach it. */
+    closed: boolean;
 }
 
 /** A token as `ListedToken` lists it. */
 export interface McpToken {
     name: string;
-    areas: Omit<Area, 'preselected'>[];
+    areas: Pick<Area, 'name' | 'label'>[];
     read_only: boolean;
     created_at: string;
     last_used_at: string | null;
@@ -31,6 +33,8 @@ export interface McpSection {
     /** The areas the user may give a token. */
     areas: Area[];
     expiries: Expiry[];
+    /** Whether MCP is switched on: off, tokens rest and no new one is made. */
+    enabled: boolean;
     /** Where the new token is posted. */
     action: string;
 }
@@ -82,11 +86,15 @@ export function McpTokensSection({ mcp }: { mcp: McpSection }) {
                 </div>
             )}
             <McpTokenList tokens={mcp.tokens} />
-            <div>
-                <Button type="button" variant="outline" onClick={() => setCreating(true)}>
-                    {t('mcp.tokens.new')}
-                </Button>
-            </div>
+            {mcp.enabled ? (
+                <div>
+                    <Button type="button" variant="outline" onClick={() => setCreating(true)}>
+                        {t('mcp.tokens.new')}
+                    </Button>
+                </div>
+            ) : (
+                <FieldDescription>{t('mcp.tokens.switched_off')}</FieldDescription>
+            )}
             <CreateDialog mcp={mcp} open={creating} onClose={() => setCreating(false)} />
         </FormSection>
     );
@@ -192,7 +200,7 @@ function CreateDialog({ mcp, open, onClose }: { mcp: McpSection; open: boolean; 
         name: '',
         expiry: 'quarter' as Expiry,
         read_only: false,
-        areas: mcp.areas.filter(({ preselected }) => preselected).map(({ name }) => name),
+        areas: mcp.areas.filter(({ preselected, closed }) => preselected && !closed).map(({ name }) => name),
         current_password: '',
     });
 
@@ -257,20 +265,23 @@ function CreateDialog({ mcp, open, onClose }: { mcp: McpSection; open: boolean; 
                 <FieldLegend variant="label">{t('mcp.tokens.areas')}</FieldLegend>
                 <FieldDescription>{t('mcp.tokens.areas_hint')}</FieldDescription>
                 {mcp.areas.map((area) => (
-                    <Field key={area.name} orientation="horizontal">
+                    <Field key={area.name} orientation="horizontal" data-disabled={area.closed || undefined}>
                         <Checkbox
                             id={`mcp_area_${area.name}`}
                             checked={form.data.areas.includes(area.name)}
                             onCheckedChange={(checked) => toggle(area.name, checked === true)}
-                            aria-describedby={area.preselected ? undefined : `mcp_area_${area.name}_hint`}
+                            disabled={area.closed}
+                            aria-describedby={
+                                area.closed || !area.preselected ? `mcp_area_${area.name}_hint` : undefined
+                            }
                         />
                         <FieldContent>
                             <FieldLabel htmlFor={`mcp_area_${area.name}`} className="font-normal">
                                 {label(area.label)}
                             </FieldLabel>
-                            {!area.preselected && (
+                            {(area.closed || !area.preselected) && (
                                 <FieldDescription id={`mcp_area_${area.name}_hint`}>
-                                    {t('mcp.tokens.opt_in_hint')}
+                                    {t(area.closed ? 'mcp.tokens.area_closed' : 'mcp.tokens.opt_in_hint')}
                                 </FieldDescription>
                             )}
                         </FieldContent>

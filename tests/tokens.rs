@@ -5,8 +5,8 @@ use laravel::model::update;
 use laravel::testing::prelude::*;
 use laravel::validation::InvalidInput;
 use laravel_rust_mcp::{
-    AREA_CLOSED, AREAS_REQUIRED, Areas, Expiry, ListedToken, McpToken, NewToken, USER, has_tokens, issue,
-    revoke_all_of, tokens_of,
+    AREA_CLOSED, AREAS_REQUIRED, AreaState, Areas, Expiry, ListedToken, McpSettings, McpToken, NewToken, OfferedArea,
+    USER, has_tokens, issue, revoke_all_of, tokens_of,
 };
 
 fn new_token(areas: &[&str]) -> NewToken {
@@ -87,7 +87,46 @@ async fn a_token_reaches_only_areas_its_owner_may_use(_app: Application) -> lara
     update!(ada { is_admin: true }).await?;
     issue(&ada, new_token(&["notes", "admin"])).await?;
     let areas = laravel::resolve::<Areas>().await?;
-    assert_eq!(areas.open_to(&ada).await?, [NOTES, ADMIN]);
+    assert_eq!(
+        areas.open_to(&ada).await?,
+        [
+            OfferedArea {
+                area: NOTES,
+                closed: false
+            },
+            OfferedArea {
+                area: ADMIN,
+                closed: false
+            }
+        ]
+    );
+
+    // Switched off, an area is still shown, but no new token reaches it...
+    McpSettings {
+        areas: [("admin".to_owned(), AreaState::Off)].into(),
+        ..McpSettings::default()
+    }
+    .save()
+    .await?;
+    assert_eq!(
+        areas.open_to(&ada).await?,
+        [
+            OfferedArea {
+                area: NOTES,
+                closed: false
+            },
+            OfferedArea {
+                area: ADMIN,
+                closed: true
+            }
+        ]
+    );
+    let refused = issue(&ada, new_token(&["notes", "admin"])).await.unwrap_err();
+    assert_eq!(
+        refused.downcast_ref::<InvalidInput>(),
+        Some(&InvalidInput::new().with("areas", AREA_CLOSED))
+    );
+    issue(&ada, new_token(&["notes"])).await?;
 
     Ok(())
 }

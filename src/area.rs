@@ -4,6 +4,8 @@ use laravel::auth::Authenticatable;
 use laravel::validation::InvalidInput;
 use serde::Serialize;
 
+use crate::settings::McpSettings;
+
 /// A part of the application that a token may be limited to, such as `users`, declared in code like a permission.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 pub struct Area {
@@ -51,7 +53,8 @@ impl Areas {
         }
     }
 
-    pub(crate) fn iter(&self) -> impl Iterator<Item = &Area> {
+    /// Every area, in this order.
+    pub fn iter(&self) -> impl Iterator<Item = &Area> {
         self.areas.iter()
     }
 
@@ -61,22 +64,37 @@ impl Areas {
         self.areas.iter().find(|area| area.name == name).copied()
     }
 
-    /// The areas `user` may use, and so may give a token.
+    /// The areas `user` may use, and so may give a token, each marked when it is switched off for now.
     ///
     /// # Errors
     ///
-    /// When [`McpHolder::reaches`] fails, such as when the user's permissions can't be read.
-    pub async fn open_to(&self, user: &impl McpHolder) -> laravel::Result<Vec<Area>> {
+    /// When [`McpHolder::reaches`] fails, such as when the user's permissions can't be read, or when the
+    /// [switches](McpSettings) can't be read.
+    pub async fn open_to(&self, user: &impl McpHolder) -> laravel::Result<Vec<OfferedArea>> {
+        let settings = McpSettings::current().await?;
         let mut open = Vec::new();
 
         for area in &self.areas {
             if user.reaches(area).await? {
-                open.push(*area);
+                open.push(OfferedArea {
+                    area: *area,
+                    closed: settings.closes(area),
+                });
             }
         }
 
         Ok(open)
     }
+}
+
+/// An area offered for a new token: one switched off, or all while MCP is, is shown but can't be chosen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct OfferedArea {
+    /// The area.
+    #[serde(flatten)]
+    pub area: Area,
+    /// Whether it is switched off for now.
+    pub closed: bool,
 }
 
 /// The kind of holder every application has: its users.

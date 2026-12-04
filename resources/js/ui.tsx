@@ -12,7 +12,12 @@ export interface McpComponents {
         ComponentProps<'button'> & { variant?: 'default' | 'outline' | 'destructive'; size?: 'default' | 'sm' }
     >;
     Badge: ComponentType<{ variant?: 'secondary' | 'outline' | 'destructive'; children: ReactNode }>;
-    Field: ComponentType<{ 'data-invalid'?: boolean; orientation?: 'horizontal'; children: ReactNode }>;
+    Field: ComponentType<{
+        'data-invalid'?: boolean;
+        'data-disabled'?: boolean;
+        orientation?: 'horizontal';
+        children: ReactNode;
+    }>;
     FieldContent: ComponentType<{ children: ReactNode }>;
     FieldDescription: ComponentType<ComponentProps<'p'>>;
     FieldError: ComponentType<{ children?: ReactNode }>;
@@ -32,6 +37,7 @@ export interface McpComponents {
         id: string;
         checked: boolean;
         onCheckedChange: (checked: boolean | 'indeterminate') => void;
+        disabled?: boolean;
         'aria-describedby'?: string;
     }>;
     ConfirmDialog: ComponentType<{

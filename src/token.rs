@@ -11,12 +11,13 @@ use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
 use crate::area::{Area, Areas, McpHolder};
+use crate::settings::McpSettings;
 
 /// The error under `areas` when a new token would reach none. Translate it by this text.
 pub const AREAS_REQUIRED: &str = "Choose at least one area.";
 
-/// The error under `areas` when a new token would reach an area its owner can't use, or one the application doesn't
-/// declare. Translate it by this text.
+/// The error under `areas` when a new token would reach an area its owner can't use, one switched off, or one the
+/// application doesn't declare. Translate it by this text.
 pub const AREA_CLOSED: &str = "You have no access to this area.";
 
 /// A personal token for MCP clients, acting as its user within `areas`, and only reading when `read_only`.
@@ -166,9 +167,10 @@ pub async fn issue(user: &impl McpHolder, new: NewToken) -> laravel::Result<Issu
         invalid!(areas => AREAS_REQUIRED);
     }
     let declared = laravel::resolve::<Areas>().await?;
+    let settings = McpSettings::current().await?;
     for name in &new.areas {
         let reached = match declared.find(name) {
-            Some(area) => user.reaches(&area).await?,
+            Some(area) => !settings.closes(&area) && user.reaches(&area).await?,
             None => false,
         };
         if !reached {

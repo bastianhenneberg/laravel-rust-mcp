@@ -4,7 +4,7 @@ use common::{Note, User};
 use laravel::model::{create, update};
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
-use laravel_rust_mcp::{McpAction, McpToken, Outcome, prune};
+use laravel_rust_mcp::{AreaState, McpAction, McpSettings, McpToken, Outcome, prune};
 use serde_json::Value;
 
 const VERSION_META: &str = "io.modelcontextprotocol/protocolVersion";
@@ -116,6 +116,71 @@ async fn a_token_whose_holder_is_gone_is_turned_away_like_a_guess(app: Applicati
     // The log still says who it was...
     let logged = McpAction::query().first_or_fail().await?;
     assert_eq!((logged.holder_id, logged.holder_name.as_str()), (id, "Ada"));
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn switched_off_the_endpoint_is_missing_before_anyone_signs_in(app: Application) -> laravel::Result<()> {
+    let ada = User::named("Ada").await?;
+    let token = ada.token(&["notes"], false).await?;
+    McpSettings {
+        enabled: false,
+        ..McpSettings::default()
+    }
+    .save()
+    .await?;
+
+    rpc(&app, &token, "ping", json!({})).await.assert_not_found();
+    rpc(&app, "", "ping", json!({})).await.assert_not_found();
+    // Nor does it count guesses, which would tell that something is there...
+    for _ in 0..31 {
+        rpc(&app, "cm_1_guess", "ping", json!({})).await.assert_not_found();
+    }
+
+    // The token rested, and works again once MCP is back on...
+    McpSettings::default().save().await?;
+    rpc(&app, &token, "ping", json!({})).await.assert_ok();
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn an_area_switched_off_or_to_reading_keeps_its_tools_from_every_token(app: Application) -> laravel::Result<()> {
+    let mut boss = User::named("Boss").await?;
+    update!(boss { is_admin: true }).await?;
+    let everything = boss.token(&["notes", "admin"], false).await?;
+    let reading = boss.token(&["notes", "admin"], true).await?;
+    let switched = |notes, admin| McpSettings {
+        areas: [("notes".to_owned(), notes), ("admin".to_owned(), admin)].into(),
+        ..McpSettings::default()
+    };
+
+    switched(AreaState::On, AreaState::Off).save().await?;
+    assert_eq!(listed(&app, &everything).await, ["notes_list", "notes_add"]);
+    rpc(&app, &everything, "tools/call", json!({ "name": "admin_users_count" }))
+        .await
+        .assert_json(json!({ "error": { "code": -32602, "message": "Unknown tool: admin_users_count" } }));
+
+    switched(AreaState::ReadOnly, AreaState::On).save().await?;
+    assert_eq!(listed(&app, &everything).await, ["notes_list", "admin_users_count"]);
+    rpc(
+        &app,
+        &everything,
+        "tools/call",
+        json!({ "name": "notes_add", "arguments": { "body": "Milk" } }),
+    )
+    .await
+    .assert_json(json!({ "error": { "code": -32602, "message": "Unknown tool: notes_add" } }));
+    assert_eq!(Note::query().count().await?, 0);
+    // A token that may only read stays at reading where the area is on...
+    assert_eq!(listed(&app, &reading).await, ["notes_list", "admin_users_count"]);
+
+    switched(AreaState::On, AreaState::On).save().await?;
+    assert_eq!(
+        listed(&app, &everything).await,
+        ["notes_list", "notes_add", "admin_users_count"]
+    );
 
     Ok(())
 }

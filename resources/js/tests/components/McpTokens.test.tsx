@@ -27,10 +27,11 @@ const token = {
 const mcp: McpSection = {
     tokens: [token],
     areas: [
-        { name: 'notes', label: 'Notes', preselected: true },
-        { name: 'admin', label: 'Administration', preselected: false },
+        { name: 'notes', label: 'Notes', preselected: true, closed: false },
+        { name: 'admin', label: 'Administration', preselected: false, closed: false },
     ],
     expiries: ['month', 'quarter', 'year', 'never'],
+    enabled: true,
     action: '/profile/mcp-tokens',
 };
 
@@ -93,6 +94,32 @@ describe.each(['de', 'en'])('MCP tokens (%s)', (locale) => {
             },
             expect.anything(),
         );
+    });
+
+    it('offers an area switched off for now unticked and not to be ticked', async () => {
+        const user = renderSection({
+            ...mcp,
+            areas: [
+                { name: 'notes', label: 'Notes', preselected: true, closed: true },
+                { name: 'admin', label: 'Administration', preselected: false, closed: false },
+            ],
+        });
+
+        await user.click(screen.getByRole('button', { name: t('new') }));
+        const dialog = screen.getByRole('dialog', { name: t('create_title') });
+        const notes = within(dialog).getByLabelText('Notes') as HTMLInputElement;
+
+        expect(notes.checked).toBe(false);
+        expect(notes.disabled).toBe(true);
+        expect(within(dialog).getByText(t('area_closed'))).toBeTruthy();
+    });
+
+    it('says the tokens rest and offers no new one while MCP is switched off', () => {
+        renderSection({ ...mcp, enabled: false });
+
+        expect(screen.getByText(t('switched_off'))).toBeTruthy();
+        expect(screen.queryByRole('button', { name: t('new') })).toBeNull();
+        expect(screen.getByText(token.name)).toBeTruthy();
     });
 
     it('shows a new token once, with the command that connects a client, until its owner has it', async () => {
