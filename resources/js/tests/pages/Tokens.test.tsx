@@ -70,12 +70,12 @@ describe.each(['de', 'en'])('Tokens (%s)', (locale) => {
     });
 
     it('revokes every token of the holder after asking', async () => {
-        show('/admin/mcp/holders/user:2/tokens');
+        show('/admin/mcp/holders/user/2/tokens');
 
         await userEvent.click(screen.getByRole('button', { name: t('revoke_all').replace(':name', 'Ada') }));
         expect(screen.getByRole('dialog', { name: t('revoke_all_title').replace(':name', 'Ada') })).toBeTruthy();
         await userEvent.click(screen.getByRole('button', { name: t('revoke_all_confirm') }));
 
-        expect(remove).toHaveBeenCalledWith('/admin/mcp/holders/user:2/tokens', expect.anything());
+        expect(remove).toHaveBeenCalledWith('/admin/mcp/holders/user/2/tokens', expect.anything());
     });
 });

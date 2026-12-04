@@ -47,7 +47,8 @@ subtle = "2.6"
 unicode-general-category = "1.1"
 
 [features]
-# The settings page, rendered with Inertia, and `laravel mcp:ui`. Without it the same routes answer JSON.
+# The pages for tokens, the log and the settings, rendered with Inertia, and `laravel mcp:ui`. Without it the
+# same routes answer JSON.
 ui = ["laravel-rust/inertia"]
 
 [dev-dependencies]

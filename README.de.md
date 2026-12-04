@@ -213,7 +213,12 @@ impl McpAdministration for Administration {
         Ok(Visible::Except(vec![HolderIds::new(USER, hidden)]))
     }
 
-    async fn describe(&self, admin: &User, holders: Vec<Holder>) -> laravel::Result<HashMap<Holder, Described>> {
+    async fn describe(
+        &self,
+        admin: &User,
+        holders: Vec<Holder>,
+        asking: Asking,
+    ) -> laravel::Result<HashMap<Holder, Described>> {
         // Die Inhaber, die es noch gibt und die `admin` sehen darf: ihr Name, wo man sie sieht, und ob
         // `admin` ihre Tokens widerrufen darf...
     }
@@ -221,7 +226,7 @@ impl McpAdministration for Administration {
 ```
 
 - `visible` sagt, von wessen Tokens und Einträgen jemand erfahren darf: `Everyone`, alle `Except` die Inhaber, die eine Abfrage auswählt, oder `Only` einige. Listen, ihre Zahlen und ihre Filter lassen alle anderen weg.
-- `describe` benennt die Inhaber auf einer Seite. Einen, den es weglässt, lässt auch die Seite weg, und das Widerrufen seiner Tokens oder die Frage nach ihm per ID antwortet `404`. Einen mit `may_revoke: false` zeigt sie ohne Knopf, und Widerrufen antwortet `403`.
+- `describe` benennt die Inhaber auf einer Seite. Einen, den es weglässt, lässt auch die Seite weg, und das Widerrufen seiner Tokens oder die Frage nach ihm per ID antwortet `404`. Einen mit `may_revoke: false` zeigt sie ohne Knopf, und Widerrufen antwortet `403`. Ob widerrufen werden darf, wird nur mit `Asking::Revoking` gefragt: Das Protokoll fragt `Asking::Names` und zahlt nicht dafür.
 - `may_name_without_tokens`, `kind_label`, `made_by` und `revoked` haben Vorgaben: Ein Filter behält den Namen eines Inhabers nur, solange er ein Token hat, neben dem Namen steht keine Art, das Protokoll zeigt, wer im Browser etwas geändert hat, mit seinem Namen, und nach dem Widerrufen geschieht nichts weiter.
 
 In URLs und Filtern steht ein Inhaber als `<art>:<id>`, etwa `user:5`.
@@ -239,7 +244,7 @@ In URLs und Filtern steht ein Inhaber als `<art>:<id>`, etwa `user:5`.
 | PUT | `/mcp/settings` | zurück zur Seite | die Schalter, wie gespeichert |
 | GET | `/mcp/tokens` | die Tokens aller | die Tokens mit Filtern und Seiten |
 | DELETE | `/mcp/tokens/{mcp_token}` | zurück, mit Toast | 204 |
-| DELETE | `/mcp/holders/{holder}/tokens` | zurück, mit Toast | 204 |
+| DELETE | `/mcp/holders/{kind}/{id}/tokens` | zurück, mit Toast | 204 |
 | GET | `/mcp/actions` | das Protokoll | die Einträge mit Filtern und Seiten |
 
 `routes` hängt `/mcp` ein, `admin_routes` die Token-Seiten und `settings_routes` die Einstellungen.

@@ -1,9 +1,13 @@
-//! Everyone's tokens and the log of what they did, for whoever looks after MCP: the pages behind
+//! Everyone's tokens and the log of what they did, for whoever looks after MCP: the routes behind
 //! [`admin_routes`](crate::admin_routes), and what the application answers for them through [`McpAdministration`].
+//!
+//! [`tokens::list`] and [`actions::list`] give the same lists to the application's own code, such as an MCP tool.
 
-pub(crate) mod actions;
-pub(crate) mod listing;
-pub(crate) mod tokens;
+pub mod actions;
+mod listing;
+pub mod tokens;
+
+pub use listing::Direction;
 
 use std::collections::HashMap;
 use std::fmt;
@@ -119,8 +123,17 @@ pub struct Described {
     pub name: String,
     /// Where they see the account, if they may.
     pub href: Option<String>,
-    /// Whether they may revoke its tokens.
+    /// Whether they may revoke its tokens; only asked [`Asking::Revoking`], otherwise `false`.
     pub may_revoke: bool,
+}
+
+/// What a page needs to know of the holders it asks [`McpAdministration::describe`] about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Asking {
+    /// How they show: the log, which revokes nothing.
+    Names,
+    /// How they show, and whether their tokens may be revoked: the list of tokens, and revoking.
+    Revoking,
 }
 
 /// What was revoked, as [`McpAdministration::revoked`] hears of it.
@@ -147,11 +160,13 @@ pub trait McpAdministration: Send + Sync + 'static {
     fn visible(&self, admin: &Self::Admin) -> impl Future<Output = laravel::Result<Visible>> + Send;
 
     /// The holders among `holders` that are still there and that `admin` may learn of, as they show for them. A
-    /// holder missing from the answer is left out, and asking for it answers `404`.
+    /// holder missing from the answer is left out, and asking for it answers `404`. Whether `admin` may revoke their
+    /// tokens is only asked when `asking` is [`Asking::Revoking`], so the log needn't pay for it.
     fn describe(
         &self,
         admin: &Self::Admin,
         holders: Vec<Holder>,
+        asking: Asking,
     ) -> impl Future<Output = laravel::Result<HashMap<Holder, Described>>> + Send;
 
     /// Whether `admin` may learn of `holder` while it holds no token, so a filter on it keeps its name after its last
@@ -231,6 +246,7 @@ impl<U: McpHolder + Authenticatable> McpAdministration for OwnTokens<U> {
         &self,
         admin: &U,
         holders: Vec<Holder>,
+        _: Asking,
     ) -> impl Future<Output = laravel::Result<HashMap<Holder, Described>>> + Send {
         let me = Holder::of(admin);
 
@@ -255,7 +271,12 @@ type Boxed<'a, T> = Pin<Box<dyn Future<Output = laravel::Result<T>> + Send + 'a>
 /// request itself.
 pub(crate) trait Administer: Send + Sync {
     fn visible<'a>(&'a self, request: &'a Request) -> Boxed<'a, Visible>;
-    fn describe<'a>(&'a self, request: &'a Request, holders: Vec<Holder>) -> Boxed<'a, HashMap<Holder, Described>>;
+    fn describe<'a>(
+        &'a self,
+        request: &'a Request,
+        holders: Vec<Holder>,
+        asking: Asking,
+    ) -> Boxed<'a, HashMap<Holder, Described>>;
     fn may_name_without_tokens<'a>(&'a self, request: &'a Request, holder: &'a Holder) -> Boxed<'a, bool>;
     fn kind_label(&self, kind: &str) -> Option<String>;
     fn made_by<'a>(&'a self, request: &'a Request, by: &'a Holder, name: &'a str) -> Boxed<'a, String>;
@@ -275,8 +296,13 @@ impl<A: McpAdministration> Administer for Erased<A> {
         Box::pin(async move { self.0.visible(&admin::<A>(request).await?).await })
     }
 
-    fn describe<'a>(&'a self, request: &'a Request, holders: Vec<Holder>) -> Boxed<'a, HashMap<Holder, Described>> {
-        Box::pin(async move { self.0.describe(&admin::<A>(request).await?, holders).await })
+    fn describe<'a>(
+        &'a self,
+        request: &'a Request,
+        holders: Vec<Holder>,
+        asking: Asking,
+    ) -> Boxed<'a, HashMap<Holder, Described>> {
+        Box::pin(async move { self.0.describe(&admin::<A>(request).await?, holders, asking).await })
     }
 
     fn may_name_without_tokens<'a>(&'a self, request: &'a Request, holder: &'a Holder) -> Boxed<'a, bool> {
@@ -308,7 +334,7 @@ impl Administer for Nobody {
         Box::pin(std::future::ready(Ok(Visible::Only(Vec::new()))))
     }
 
-    fn describe<'a>(&'a self, _: &'a Request, _: Vec<Holder>) -> Boxed<'a, HashMap<Holder, Described>> {
+    fn describe<'a>(&'a self, _: &'a Request, _: Vec<Holder>, _: Asking) -> Boxed<'a, HashMap<Holder, Described>> {
         Box::pin(std::future::ready(Ok(HashMap::new())))
     }
 

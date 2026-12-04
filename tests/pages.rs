@@ -99,7 +99,7 @@ async fn revoking_in_the_browser_leads_back_with_a_toast(app: Application) -> la
         .component("vendor/mcp/Tokens")
         .has_count("tokens", 1)
         .flash("toast", json!({ "type": "success", "message": "mcp.tokens.revoked" }));
-    app.delete(format!("/oversight/mcp/holders/user:{}/tokens", ada.id))
+    app.delete(format!("/oversight/mcp/holders/user/{}/tokens", ada.id))
         .acting_as(&olga)
         .header("accept", "text/html, application/xhtml+xml")
         .header("referer", "http://localhost/oversight/mcp/tokens")

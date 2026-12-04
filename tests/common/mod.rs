@@ -14,8 +14,8 @@ use laravel::view::Html;
 use std::collections::HashMap;
 
 use laravel_rust_mcp::{
-    Area, Called, Described, Expiry, Holder, HolderIds, McpAdministration, McpHolder, McpRequest, McpServiceProvider,
-    NewToken, Tool, USER, Visible, issue,
+    Area, Asking, Called, Described, Expiry, Holder, HolderIds, McpAdministration, McpHolder, McpRequest,
+    McpServiceProvider, NewToken, Tool, USER, Visible, issue,
 };
 use serde_json::Value;
 
@@ -251,7 +251,12 @@ impl McpAdministration for Overseers {
         std::future::ready(Ok(visible))
     }
 
-    async fn describe(&self, admin: &User, holders: Vec<Holder>) -> laravel::Result<HashMap<Holder, Described>> {
+    async fn describe(
+        &self,
+        admin: &User,
+        holders: Vec<Holder>,
+        _: Asking,
+    ) -> laravel::Result<HashMap<Holder, Described>> {
         let ids: Vec<i64> = holders
             .iter()
             .filter(|holder| holder.kind == USER)

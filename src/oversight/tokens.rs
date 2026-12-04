@@ -1,17 +1,136 @@
 //! `GET /mcp/tokens`, everyone's tokens as the person asking may see them; `DELETE /mcp/tokens/{mcp_token}` and
-//! `DELETE /mcp/holders/{holder}/tokens`, revoking one token or every token of a holder.
+//! `DELETE /mcp/holders/{kind}/{id}/tokens`, revoking one token or every token of a holder.
+//!
+//! The list keeps its state in the URL, read with [`TokenFilter`], so a stale bookmark such as `?sort=bogus` falls
+//! back to the default, and ends its order with the id, so rows keep their page.
 
 use std::collections::{BTreeSet, HashMap};
 
-use laravel::db;
+use laravel::db::{self, Condition};
 #[cfg(feature = "ui")]
 use laravel::inertia;
+use laravel::pagination::Paginator;
 use laravel::prelude::*;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-use super::listing::{self, Direction, Pages, TokenFilter, TokenSort, TokenStatus};
-use super::{Administration, Described, Holder, Revoked};
-use crate::{Areas, ListedToken, McpToken, revoke_all_of};
+use super::listing::{Direction, Pages};
+use super::{Administration, Asking, Described, Holder, Revoked, Visible};
+use crate::{Areas, CONNECTED_WITHIN_MINUTES, ListedToken, McpToken, revoke_all_of};
+
+const PER_PAGE: u64 = 25;
+
+/// How a token stands, as the list filters by it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum TokenStatus {
+    /// Used within the last ten minutes: MCP over HTTP keeps no connection open.
+    Connected,
+    /// Working, but not used that recently.
+    Idle,
+    /// Its time ran out.
+    Expired,
+}
+
+impl TokenStatus {
+    /// Every status, in the order a filter offers them.
+    pub const ALL: [TokenStatus; 3] = [TokenStatus::Connected, TokenStatus::Idle, TokenStatus::Expired];
+}
+
+/// What the list of tokens sorts by, as `sort` in the URL.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum TokenSort {
+    /// When it was used last, never used ones at the end.
+    #[default]
+    LastUsed,
+    /// Its name.
+    Name,
+    /// When it was made.
+    Created,
+}
+
+/// What the list of tokens is narrowed to and sorted by, as the URL's query asks.
+#[laravel::query]
+#[derive(Debug, Default)]
+pub struct TokenFilter {
+    /// Only the tokens of this holder, such as `user:5`, see [`Holder`].
+    #[validate(max_length(64))]
+    pub holder: Option<String>,
+    /// Only tokens that stand so.
+    pub status: Option<TokenStatus>,
+    /// What to sort by, by default when each was used last.
+    pub sort: Option<TokenSort>,
+    /// Which way, by default the natural one of `sort`.
+    pub direction: Option<Direction>,
+    /// The page, from 1.
+    #[validate(min_value(1))]
+    pub page: Option<u64>,
+}
+
+impl TokenFilter {
+    /// The holder asked for, if `holder` names one.
+    #[must_use]
+    pub fn holder(&self) -> Option<Holder> {
+        self.holder.as_deref().and_then(|holder| holder.parse().ok())
+    }
+
+    /// The sorting asked for, by default the tokens used last first.
+    #[must_use]
+    pub fn sorting(&self) -> (TokenSort, Direction) {
+        let sort = self.sort.unwrap_or_default();
+        let natural = match sort {
+            TokenSort::Name => Direction::Asc,
+            TokenSort::LastUsed | TokenSort::Created => Direction::Desc,
+        };
+
+        (sort, self.direction.unwrap_or(natural))
+    }
+}
+
+/// The tokens `visible` keeps, filtered, sorted and paged as `filter` asks, 25 to a page: what the page lists, for
+/// the application's own uses such as an MCP tool.
+///
+/// # Errors
+///
+/// When the database fails.
+pub async fn list(visible: Visible, filter: &TokenFilter) -> laravel::Result<Paginator<McpToken>> {
+    within(visible.condition(), filter).await
+}
+
+/// The tokens `visible` keeps, filtered and sorted as asked; never used ones stay at the end when sorted by use.
+async fn within(visible: Condition, filter: &TokenFilter) -> laravel::Result<Paginator<McpToken>> {
+    let now = laravel::now().timestamp();
+    let recently = laravel::now().minus(CONNECTED_WITHIN_MINUTES.minutes()).timestamp();
+    let working = McpToken::expires_at.is_null() | McpToken::expires_at.gt(now);
+
+    let mut query = McpToken::query().filter(visible);
+    if let Some(holder) = filter.holder() {
+        query = query.filter(McpToken::holder_type.eq(holder.kind) & McpToken::holder_id.eq(holder.id));
+    }
+    query = match filter.status {
+        Some(TokenStatus::Connected) => query.filter(working & McpToken::last_used_at.ge(recently)),
+        Some(TokenStatus::Idle) => {
+            query.filter(working & (McpToken::last_used_at.is_null() | McpToken::last_used_at.lt(recently)))
+        }
+        Some(TokenStatus::Expired) => query.filter(McpToken::expires_at.le(now)),
+        None => query,
+    };
+
+    let (sort, direction) = filter.sorting();
+    query = match sort {
+        TokenSort::LastUsed => query
+            .order_by(db::raw!("last_used_at is null"))
+            .order_by(direction.order(McpToken::last_used_at)),
+        TokenSort::Name => query.order_by(direction.order(McpToken::name)),
+        TokenSort::Created => query.order_by(direction.order(McpToken::created_at)),
+    };
+
+    query
+        .order_by(direction.order(McpToken::id))
+        .paginate(PER_PAGE)
+        .page(filter.page)
+        .await
+}
 
 /// Someone a filter may pick, by the name the person asking may read.
 #[derive(Serialize)]
@@ -55,10 +174,15 @@ struct Listed {
     log: String,
 }
 
-pub(crate) async fn index(Query(filter): Query<TokenFilter>, request: Request) -> laravel::Result<Response> {
+/// The list, with a filter on holder and status: the page `vendor/mcp/Tokens`, or JSON.
+///
+/// # Errors
+///
+/// `404` for a page beyond the last.
+pub async fn index(Query(filter): Query<TokenFilter>, request: Request) -> laravel::Result<Response> {
     let administration = laravel::resolve::<Administration>().await?;
     let visible = administration.0.visible(&request).await?.condition();
-    let (pages, found) = Pages::of(listing::tokens(visible.clone(), &filter).await?)?;
+    let (pages, found) = Pages::of(within(visible.clone(), &filter).await?)?;
 
     let with_tokens: BTreeSet<Holder> = db::table("mcp_tokens")
         .select(["holder_type", "holder_id"])
@@ -78,7 +202,10 @@ pub(crate) async fn index(Query(filter): Query<TokenFilter>, request: Request) -
             .map(|token| Holder::new(&token.holder_type, token.holder_id)),
     );
     asked.extend(chosen.clone());
-    let described = administration.0.describe(&request, asked.into_iter().collect()).await?;
+    let described = administration
+        .0
+        .describe(&request, asked.into_iter().collect(), Asking::Revoking)
+        .await?;
 
     let areas = laravel::resolve::<Areas>().await?;
     let mut tokens = Vec::new();
@@ -120,7 +247,7 @@ pub(crate) async fn index(Query(filter): Query<TokenFilter>, request: Request) -
         .as_ref()
         .and_then(|holder| described.get(holder).map(|owner| (holder, owner)));
     let revoke_all = match owner {
-        Some((holder, owner)) if owner.may_revoke => Some(route!(revoke_all, holder.to_string())?),
+        Some((holder, owner)) if owner.may_revoke => Some(route!(revoke_all, holder.kind.as_str(), holder.id)?),
         _ => None,
     };
 
@@ -168,7 +295,10 @@ async fn named(
 /// The holder `holder` names, if the person asking may revoke its tokens: `404` for one they may not learn of, `403`
 /// for one they may see but not change.
 async fn revocable(administration: &Administration, request: &Request, holder: Holder) -> laravel::Result<Holder> {
-    let described = administration.0.describe(request, vec![holder.clone()]).await?;
+    let described = administration
+        .0
+        .describe(request, vec![holder.clone()], Asking::Revoking)
+        .await?;
     let owner = described.get(&holder).or_abort(404)?;
     laravel::abort_unless(owner.may_revoke, 403)?;
 
@@ -176,7 +306,12 @@ async fn revocable(administration: &Administration, request: &Request, holder: H
 }
 
 /// `DELETE /mcp/tokens/{mcp_token}`: the token stops working at once.
-pub(crate) async fn destroy(token: McpToken, request: Request) -> laravel::Result<Response> {
+///
+/// # Errors
+///
+/// `404` for a token whose holder the person asking may not learn of, `403` for one whose tokens they may not
+/// revoke.
+pub async fn destroy(token: McpToken, request: Request) -> laravel::Result<Response> {
     let administration = laravel::resolve::<Administration>().await?;
     let holder = revocable(
         &administration,
@@ -199,11 +334,14 @@ pub(crate) async fn destroy(token: McpToken, request: Request) -> laravel::Resul
     Ok(laravel::http::NoContent.into_response())
 }
 
-/// `DELETE /mcp/holders/{holder}/tokens`: every token of the holder stops working at once.
-pub(crate) async fn revoke_all(Params(holder): Params<String>, request: Request) -> laravel::Result<Response> {
+/// `DELETE /mcp/holders/{kind}/{id}/tokens`: every token of the holder stops working at once.
+///
+/// # Errors
+///
+/// `404` for a holder the person asking may not learn of, `403` for one whose tokens they may not revoke.
+pub async fn revoke_all(Params((kind, id)): Params<(String, i64)>, request: Request) -> laravel::Result<Response> {
     let administration = laravel::resolve::<Administration>().await?;
-    let holder: Holder = holder.parse().ok().or_abort(404)?;
-    let holder = revocable(&administration, &request, holder).await?;
+    let holder = revocable(&administration, &request, Holder::new(kind, id)).await?;
 
     let count = revoke_all_of(&holder.kind, &[holder.id]).await?;
     administration.0.revoked(&request, &holder, Revoked::All(count)).await?;

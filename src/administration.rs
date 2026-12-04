@@ -65,6 +65,10 @@ pub struct SwitchedSettings {
 }
 
 /// `GET /mcp/settings`: the switches, as the page or as JSON.
+///
+/// # Errors
+///
+/// When the stored switches can't be read.
 pub async fn show(
     #[cfg_attr(
         not(feature = "ui"),
@@ -92,6 +96,10 @@ pub async fn show(
 }
 
 /// `PUT /mcp/settings`: store the switches for every later request.
+///
+/// # Errors
+///
+/// `422` for a state no area takes, or when the switches can't be stored.
 pub async fn update(input: ValidRequest<SwitchedSettings>) -> laravel::Result<Response> {
     let (switched, request) = input.into_parts();
     let declared = laravel::resolve::<Areas>().await?;

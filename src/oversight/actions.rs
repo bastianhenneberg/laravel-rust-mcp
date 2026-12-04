@@ -1,20 +1,115 @@
-//! `GET /mcp/actions`, the log of everyone the person asking may see.
+//! `GET /mcp/actions`, the log of everyone the person asking may see, filtered as [`ActionFilter`] reads the URL.
 
 use std::collections::BTreeSet;
 
-use laravel::db::{self, col};
+use laravel::db::{self, Condition, col};
 #[cfg(feature = "ui")]
 use laravel::inertia;
+use laravel::pagination::Paginator;
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use laravel::time::civil::Date;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::listing::{self, ActionSort, Direction, Pages};
+use super::listing::{self, Direction, Pages};
 use super::tokens::Choice;
-use super::{Administration, Holder, WritingTools};
+use super::{Administration, Asking, Holder, Visible, WritingTools};
 use crate::{McpAction, Outcome, Source, USER};
+
+const PER_PAGE: u64 = 50;
+
+/// What the log sorts by: only the time, which its indexes cover.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum ActionSort {
+    /// When it happened.
+    #[default]
+    Created,
+}
+
+/// What the log is narrowed to and sorted by, as the URL's query asks.
+#[laravel::query]
+#[derive(Debug, Default)]
+pub struct ActionFilter {
+    /// Only the entries of this holder, such as `user:5`, see [`Holder`].
+    #[validate(max_length(64))]
+    pub holder: Option<String>,
+    /// Only the entries of this token.
+    pub token: Option<i64>,
+    /// Only the calls of this tool.
+    #[validate(max_length(255))]
+    pub tool: Option<String>,
+    /// Only the entries that ended so.
+    pub outcome: Option<Outcome>,
+    /// Only the entries from this day on.
+    pub from: Option<Date>,
+    /// Only the entries up to this day, the whole day included.
+    pub to: Option<Date>,
+    /// What to sort by: the time.
+    pub sort: Option<ActionSort>,
+    /// Which way, by default the newest first.
+    pub direction: Option<Direction>,
+    /// The page, from 1.
+    #[validate(min_value(1))]
+    pub page: Option<u64>,
+}
+
+impl ActionFilter {
+    /// The holder asked for, if `holder` names one.
+    #[must_use]
+    pub fn holder(&self) -> Option<Holder> {
+        self.holder.as_deref().and_then(|holder| holder.parse().ok())
+    }
+
+    /// The sorting asked for, by default the newest first.
+    #[must_use]
+    pub fn sorting(&self) -> (ActionSort, Direction) {
+        (self.sort.unwrap_or_default(), self.direction.unwrap_or(Direction::Desc))
+    }
+}
+
+/// The log entries `visible` keeps, filtered, sorted and paged as `filter` asks, 50 to a page: what the page lists,
+/// for the application's own uses such as an MCP tool.
+///
+/// # Errors
+///
+/// When the database fails.
+pub async fn list(visible: Visible, filter: &ActionFilter) -> laravel::Result<Paginator<McpAction>> {
+    within(visible.condition(), filter).await
+}
+
+/// The log entries `visible` keeps, filtered as asked, newest first unless asked otherwise.
+async fn within(visible: Condition, filter: &ActionFilter) -> laravel::Result<Paginator<McpAction>> {
+    let mut query = McpAction::query().filter(visible);
+    if let Some(holder) = filter.holder() {
+        query = query.filter(McpAction::holder_type.eq(holder.kind) & McpAction::holder_id.eq(holder.id));
+    }
+    if let Some(token) = filter.token {
+        query = query.filter(McpAction::token_id.eq(token));
+    }
+    if let Some(tool) = &filter.tool {
+        query = query.filter(McpAction::tool.eq(tool.clone()));
+    }
+    if let Some(outcome) = filter.outcome {
+        query = query.filter(McpAction::outcome.eq(outcome));
+    }
+    if let Some(from) = filter.from {
+        query = query.filter(McpAction::created_at.ge(listing::start_of(from)?));
+    }
+    if let Some(to) = filter.to {
+        query = query.filter(McpAction::created_at.lt(listing::start_of(to)?.plus(1.days())));
+    }
+
+    let (ActionSort::Created, direction) = filter.sorting();
+
+    query
+        .order_by(direction.order(McpAction::created_at))
+        .order_by(direction.order(McpAction::id))
+        .paginate(PER_PAGE)
+        .page(filter.page)
+        .await
+}
 
 /// An entry of the log as a page lists it: who did what with which token, and how it ended.
 #[derive(Clone, Debug, Serialize)]
@@ -106,10 +201,15 @@ struct Listed {
     token_list: String,
 }
 
-pub(crate) async fn index(Query(filter): Query<listing::ActionFilter>, request: Request) -> laravel::Result<Response> {
+/// The log, with filters on holder, token, tool, outcome and days: the page `vendor/mcp/Actions`, or JSON.
+///
+/// # Errors
+///
+/// `404` for a page beyond the last.
+pub async fn index(Query(filter): Query<ActionFilter>, request: Request) -> laravel::Result<Response> {
     let administration = laravel::resolve::<Administration>().await?;
     let visible = administration.0.visible(&request).await?.condition();
-    let (pages, found) = Pages::of(listing::actions(visible.clone(), &filter).await?)?;
+    let (pages, found) = Pages::of(within(visible.clone(), &filter).await?)?;
 
     // Only accounts still there have a page to link to...
     let present = administration
@@ -122,6 +222,7 @@ pub(crate) async fn index(Query(filter): Query<listing::ActionFilter>, request: 
                 .collect::<BTreeSet<_>>()
                 .into_iter()
                 .collect(),
+            Asking::Names,
         )
         .await?;
     let mut actions = Vec::new();

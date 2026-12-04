@@ -102,10 +102,7 @@ async fn whoever_looks_after_mcp_sees_everyone_the_application_lets_them(app: Ap
         .assert_json_path("holder_name", "Ada")
         .assert_json_path(
             "revoke_all",
-            json!(format!(
-                "http://localhost/oversight/mcp/holders/user%3A{}/tokens",
-                ada.id
-            )),
+            json!(format!("http://localhost/oversight/mcp/holders/user/{}/tokens", ada.id)),
         );
 
     Ok(())
@@ -140,7 +137,7 @@ async fn a_hidden_holder_is_left_out_everywhere_even_by_id(app: Application) -> 
         .acting_as(&olga)
         .await
         .assert_status(404);
-    app.delete(format!("/oversight/mcp/holders/user:{}/tokens", root.id))
+    app.delete(format!("/oversight/mcp/holders/user/{}/tokens", root.id))
         .header("accept", "application/json")
         .acting_as(&olga)
         .await
@@ -206,12 +203,12 @@ async fn revoking_what_one_may_see_but_not_change_is_forbidden(app: Application)
         .acting_as(&olga)
         .await
         .assert_status(403);
-    app.delete(format!("/oversight/mcp/holders/user:{}/tokens", bob.id))
+    app.delete(format!("/oversight/mcp/holders/user/{}/tokens", bob.id))
         .header("accept", "application/json")
         .acting_as(&olga)
         .await
         .assert_status(403);
-    app.delete("/oversight/mcp/holders/nobody/tokens")
+    app.delete("/oversight/mcp/holders/user/0/tokens")
         .header("accept", "application/json")
         .acting_as(&olga)
         .await
@@ -231,7 +228,7 @@ async fn every_token_of_a_holder_is_revoked_at_once(app: Application) -> laravel
     token_of(&ada).await?;
     let bob_token = token_of(&bob).await?;
 
-    app.delete(format!("/oversight/mcp/holders/user:{}/tokens", ada.id))
+    app.delete(format!("/oversight/mcp/holders/user/{}/tokens", ada.id))
         .header("accept", "application/json")
         .acting_as(&olga)
         .await

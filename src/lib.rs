@@ -11,12 +11,12 @@
     clippy::must_use_candidate
 )]
 
-mod administration;
+pub mod administration;
 mod area;
 mod audit;
 mod commands;
 mod menu;
-mod oversight;
+pub mod oversight;
 mod server;
 mod settings;
 mod token;
@@ -37,7 +37,7 @@ pub use area::{Area, Areas, McpHolder, OfferedArea, USER};
 pub use audit::{McpAction, Outcome, SecretFields, Source, prune, record_from_browser};
 pub use menu::{MenuItem, menu};
 pub use oversight::actions::ListedAction;
-pub use oversight::{Described, Holder, HolderIds, McpAdministration, OwnTokens, Revoked, Visible};
+pub use oversight::{Asking, Described, Holder, HolderIds, McpAdministration, OwnTokens, Revoked, Visible};
 pub use settings::{AreaState, McpSettings};
 pub use token::{
     AREA_CLOSED, AREAS_REQUIRED, CONNECTED_WITHIN_MINUTES, Expiry, Issued, ListedToken, McpToken, NewToken,
@@ -157,7 +157,7 @@ pub fn routes<U: McpHolder + 'static>(route: &mut Router) {
 pub fn admin_routes(route: &mut Router) {
     route.get("/mcp/tokens", oversight::tokens::index);
     route.delete("/mcp/tokens/{mcp_token}", oversight::tokens::destroy);
-    route.delete("/mcp/holders/{holder}/tokens", oversight::tokens::revoke_all);
+    route.delete("/mcp/holders/{kind}/{id}/tokens", oversight::tokens::revoke_all);
     route.get("/mcp/actions", oversight::actions::index);
 }
 

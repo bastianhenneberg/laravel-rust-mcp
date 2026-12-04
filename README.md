@@ -213,7 +213,12 @@ impl McpAdministration for Administration {
         Ok(Visible::Except(vec![HolderIds::new(USER, hidden)]))
     }
 
-    async fn describe(&self, admin: &User, holders: Vec<Holder>) -> laravel::Result<HashMap<Holder, Described>> {
+    async fn describe(
+        &self,
+        admin: &User,
+        holders: Vec<Holder>,
+        asking: Asking,
+    ) -> laravel::Result<HashMap<Holder, Described>> {
         // The holders still there that `admin` may see: their name, where to see them, and whether
         // `admin` may revoke their tokens...
     }
@@ -221,7 +226,7 @@ impl McpAdministration for Administration {
 ```
 
 - `visible` says whose tokens and entries a person may learn of: `Everyone`, everyone's `Except` holders a query selects, or `Only` some. The lists, their counts and their filters leave out everyone else.
-- `describe` names the holders on a page. One it leaves out is left out of the page, and revoking its tokens, or asking for it by id, answers `404`; one it describes with `may_revoke: false` shows without the button, and revoking answers `403`.
+- `describe` names the holders on a page. One it leaves out is left out of the page, and revoking its tokens, or asking for it by id, answers `404`; one it describes with `may_revoke: false` shows without the button, and revoking answers `403`. Whether they may revoke is only asked with `Asking::Revoking`: the log asks `Asking::Names` and needn't pay for it.
 - `may_name_without_tokens`, `kind_label`, `made_by` and `revoked` have defaults: a filter keeps a holder's name only while it holds a token, a holder has no kind next to its name, the log shows who changed something in the browser by their name, and nothing happens after revoking.
 
 A holder appears in URLs and filters as `<kind>:<id>`, such as `user:5`.
@@ -239,7 +244,7 @@ A holder appears in URLs and filters as `<kind>:<id>`, such as `user:5`.
 | PUT | `/mcp/settings` | back to the page | the switches as stored |
 | GET | `/mcp/tokens` | everyone's tokens | the tokens with their filters and pages |
 | DELETE | `/mcp/tokens/{mcp_token}` | back, with a toast | 204 |
-| DELETE | `/mcp/holders/{holder}/tokens` | back, with a toast | 204 |
+| DELETE | `/mcp/holders/{kind}/{id}/tokens` | back, with a toast | 204 |
 | GET | `/mcp/actions` | the log | the entries with their filters and pages |
 
 `routes` mounts `/mcp`, `admin_routes` the token pages and `settings_routes` the settings.
