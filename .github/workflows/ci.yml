@@ -28,6 +28,17 @@ jobs:
     rust:
         name: Rust
         runs-on: ubuntu-latest
+        # The tests run against Postgres, each on a copy of its own.
+        services:
+            postgres:
+                image: postgres:18-alpine
+                env:
+                    POSTGRES_PASSWORD: postgres
+                    POSTGRES_DB: laravel
+                ports: ['5432:5432']
+                options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+        env:
+            DATABASE_URL: postgres://postgres:postgres@localhost:5432/laravel
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
             - name: Rust version
@@ -43,18 +54,31 @@ jobs:
               run: cargo clippy --all-targets --all-features --locked -- -D warnings
             - name: Test
               run: cargo test --all-features --locked
+            # Without a driver the framework's database crate doesn't build; an application picks one, docs.rs and
+            # the packaged crate get Postgres.
             - name: Docs
-              run: cargo doc --no-deps --all-features --locked
+              run: cargo doc --no-deps --all-features --features laravel-rust/database-postgres --locked
               env:
                   RUSTDOCFLAGS: -D warnings
             # Builds the packaged crate on its own, as crates.io will.
             - name: Package
-              run: cargo package --locked
+              run: cargo package --locked --features laravel-rust/database-postgres
 
-    # The crate without any optional feature: what an application gets that turns them off.
+    # The crate without its `ui` feature: the core alone, as an application without Inertia gets it.
     core:
         name: Core alone
         runs-on: ubuntu-latest
+        # The tests run against Postgres, each on a copy of its own.
+        services:
+            postgres:
+                image: postgres:18-alpine
+                env:
+                    POSTGRES_PASSWORD: postgres
+                    POSTGRES_DB: laravel
+                ports: ['5432:5432']
+                options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+        env:
+            DATABASE_URL: postgres://postgres:postgres@localhost:5432/laravel
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
             - name: Rust version
@@ -74,6 +98,17 @@ jobs:
     framework-minimum:
         name: laravel-rust minimum
         runs-on: ubuntu-latest
+        # The tests run against Postgres, each on a copy of its own.
+        services:
+            postgres:
+                image: postgres:18-alpine
+                env:
+                    POSTGRES_PASSWORD: postgres
+                    POSTGRES_DB: laravel
+                ports: ['5432:5432']
+                options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+        env:
+            DATABASE_URL: postgres://postgres:postgres@localhost:5432/laravel
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
             - name: Rust version
@@ -100,6 +135,17 @@ jobs:
     rust-stable:
         name: Rust (stable)
         runs-on: ubuntu-latest
+        # The tests run against Postgres, each on a copy of its own.
+        services:
+            postgres:
+                image: postgres:18-alpine
+                env:
+                    POSTGRES_PASSWORD: postgres
+                    POSTGRES_DB: laravel
+                ports: ['5432:5432']
+                options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+        env:
+            DATABASE_URL: postgres://postgres:postgres@localhost:5432/laravel
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
             - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
