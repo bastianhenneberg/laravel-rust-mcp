@@ -102,8 +102,10 @@ as a parameter of type `T`, such as `Passwords<User>` to send a link.
 
 A tool that writes runs in a transaction together with its entry in `mcp_actions` (`McpAction`), and a call that
 fails is logged after the rollback. The entry keeps only the arguments the tool's schema declares, without
-secrets (`password`, `secret`, `token`, `authorization` in a field's name, whatever the case), with long texts
-shortened and anything above 4 KB replaced by its size. Call `prune(before)` from a scheduled task to delete old
+secrets: in a field with `password`, `secret`, `token` or `authorization` in its name, or ending in `_key`, whatever
+the case, every text and number becomes `[removed]`, nested ones included, while `true`, `false` and `null` stay, so
+a switch such as `password_reset` still shows. Long texts are shortened and anything above 4 KB is replaced by its
+size. Call `prune(before)` from a scheduled task to delete old
 entries.
 
 ## Tokens
