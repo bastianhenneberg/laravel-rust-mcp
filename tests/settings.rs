@@ -102,12 +102,15 @@ async fn a_state_no_area_can_have_is_refused(app: Application) -> laravel::Resul
 }
 
 #[laravel::test(app = common::create)]
-fn the_menu_names_the_settings_page_where_it_is_mounted(_app: Application) -> laravel::Result<()> {
-    let [settings] = menu()?.try_into().expect("one page");
+fn the_menu_names_the_pages_where_they_are_mounted(_app: Application) {
+    let items: Vec<(&str, String)> = menu().into_iter().map(|item| (item.label, item.href)).collect();
 
-    assert_eq!(settings.label, "mcp.settings.title");
-    assert!(settings.href.ends_with("/admin/mcp/settings"), "{}", settings.href);
-    assert_eq!(settings.flag, "mcp");
-
-    Ok(())
+    assert_eq!(items.len(), 3);
+    assert_eq!(items[0].0, "mcp.overview.tokens_title");
+    assert!(items[0].1.ends_with("/oversight/mcp/tokens"), "{}", items[0].1);
+    assert_eq!(items[1].0, "mcp.overview.actions_title");
+    assert!(items[1].1.ends_with("/oversight/mcp/actions"), "{}", items[1].1);
+    assert_eq!(items[2].0, "mcp.settings.title");
+    assert!(items[2].1.ends_with("/admin/mcp/settings"), "{}", items[2].1);
+    assert!(menu().iter().all(|item| item.flag == "mcp"));
 }

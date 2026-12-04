@@ -11,7 +11,12 @@ use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 #[cfg(feature = "ui")]
 use laravel::view::Html;
-use laravel_rust_mcp::{Area, Called, Expiry, McpHolder, McpRequest, McpServiceProvider, NewToken, Tool, USER, issue};
+use std::collections::HashMap;
+
+use laravel_rust_mcp::{
+    Area, Called, Described, Expiry, Holder, HolderIds, McpAdministration, McpHolder, McpRequest, McpServiceProvider,
+    NewToken, Tool, USER, Visible, issue,
+};
 use serde_json::Value;
 
 laravel::db::migrations!(fn migrations = "tests/migrations");
@@ -228,6 +233,59 @@ impl inertia::Middleware for Pages {
     }
 }
 
+/// Who looks after MCP in the tests: an administrator sees everyone but the user called Root, and revokes the tokens of
+/// everyone but another administrator; anyone else sees and revokes only their own.
+pub struct Overseers;
+
+impl McpAdministration for Overseers {
+    type Admin = User;
+
+    fn visible(&self, admin: &User) -> impl Future<Output = laravel::Result<Visible>> + Send {
+        let visible = if admin.is_admin {
+            let root = User::query().filter(User::name.eq("Root")).select_column(User::id);
+            Visible::Except(vec![HolderIds::new(USER, root)])
+        } else {
+            Visible::Only(vec![Holder::of(admin)])
+        };
+
+        std::future::ready(Ok(visible))
+    }
+
+    async fn describe(&self, admin: &User, holders: Vec<Holder>) -> laravel::Result<HashMap<Holder, Described>> {
+        let ids: Vec<i64> = holders
+            .iter()
+            .filter(|holder| holder.kind == USER)
+            .map(|holder| holder.id)
+            .collect();
+        let users = User::query().filter(User::id.is_in(ids)).get().await?;
+
+        Ok(users
+            .into_iter()
+            .filter(|user| user.id == admin.id || (admin.is_admin && user.name != "Root"))
+            .map(|user| {
+                let described = Described {
+                    name: user.name.clone(),
+                    href: admin.is_admin.then(|| format!("/users/{}", user.id)),
+                    may_revoke: user.id == admin.id || !user.is_admin,
+                };
+                (Holder::of(&user), described)
+            })
+            .collect())
+    }
+
+    fn may_name_without_tokens(&self, admin: &User, _: &Holder) -> impl Future<Output = laravel::Result<bool>> + Send {
+        std::future::ready(Ok(admin.is_admin))
+    }
+}
+
+/// The application's guard in front of the package's token pages: anyone signed in.
+#[middleware]
+async fn signed_in(auth: Auth<User>, request: Request, next: Next) -> laravel::Result<Response> {
+    laravel::abort_unless(auth.check().await?, 401)?;
+
+    Ok(next.run(request).await)
+}
+
 /// The application's guard in front of the package's settings: administrators only.
 #[middleware]
 async fn administrators(auth: Auth<User>, request: Request, next: Next) -> laravel::Result<Response> {
@@ -240,6 +298,11 @@ async fn administrators(auth: Auth<User>, request: Request, next: Next) -> larav
 }
 
 pub fn configure() -> ApplicationBuilder {
+    configure_with(|provider| provider.administered_by(Overseers))
+}
+
+/// The test application, with the provider as `answer` leaves it: such as without any answers for the token pages.
+pub fn configure_with(answer: fn(McpServiceProvider<User>) -> McpServiceProvider<User>) -> ApplicationBuilder {
     Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_migrations(migrations())
@@ -249,7 +312,9 @@ pub fn configure() -> ApplicationBuilder {
         .with_providers(|providers| {
             let tools: [Arc<dyn Tool<User>>; 3] = [Arc::new(ListNotes), Arc::new(AddNote), Arc::new(CountUsers)];
             // A small limit, so that a test reaches it in a few tokens...
-            providers.add(McpServiceProvider::new([NOTES, ADMIN], tools).max_tokens_per_holder(3));
+            providers.add(answer(
+                McpServiceProvider::new([NOTES, ADMIN], tools).max_tokens_per_holder(3),
+            ));
         })
         .with_routing(|routing, _| {
             routing.api(laravel_rust_mcp::routes::<User>).api_prefix("");
@@ -257,6 +322,10 @@ pub fn configure() -> ApplicationBuilder {
                 route
                     .prefix("/admin")
                     .middleware(administrators)
+                    .group(laravel_rust_mcp::settings_routes);
+                route
+                    .prefix("/oversight")
+                    .middleware(signed_in)
                     .group(laravel_rust_mcp::admin_routes);
             });
         })

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use common::User;
 use laravel::model::update;
 use laravel::testing::prelude::*;
-use laravel_rust_mcp::{AreaState, McpSettings, assert_ui_current};
+use laravel_rust_mcp::{AreaState, McpSettings, McpToken, assert_ui_current};
 
 #[laravel::test(app = common::create)]
 async fn the_page_shows_the_switches(app: Application) -> laravel::Result<()> {
@@ -49,6 +49,68 @@ async fn switching_on_the_page_leads_back_to_it_with_a_toast(app: Application) -
         .flash("toast", json!({ "type": "success", "message": "mcp.settings.saved" }));
 
     assert_eq!(McpSettings::current().await?.areas.get("admin"), Some(&AreaState::Off));
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn the_token_pages_render_in_the_browser(app: Application) -> laravel::Result<()> {
+    let mut olga = User::named("Olga").await?;
+    update!(olga { is_admin: true }).await?;
+    let ada = User::named("Ada").await?;
+    ada.token(&["notes"], false).await?;
+
+    app.get("/oversight/mcp/tokens")
+        .acting_as(&olga)
+        .await
+        .assert_inertia()
+        .component("vendor/mcp/Tokens")
+        .has_count("tokens", 1)
+        .equals("tokens.0.holder.name", "Ada")
+        .equals("statuses", json!(["connected", "idle", "expired"]))
+        .satisfies("log", |log: String| log.ends_with("/oversight/mcp/actions"));
+    app.get("/oversight/mcp/actions")
+        .acting_as(&olga)
+        .await
+        .assert_inertia()
+        .component("vendor/mcp/Actions")
+        .has_count("actions", 0)
+        .satisfies("token_list", |list: String| list.ends_with("/oversight/mcp/tokens"));
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn revoking_in_the_browser_leads_back_with_a_toast(app: Application) -> laravel::Result<()> {
+    let mut olga = User::named("Olga").await?;
+    update!(olga { is_admin: true }).await?;
+    let ada = User::named("Ada").await?;
+    ada.token(&["notes"], false).await?;
+    ada.token(&["notes"], false).await?;
+    let first = McpToken::query().order_by(McpToken::id.asc()).first_or_fail().await?;
+
+    app.delete(format!("/oversight/mcp/tokens/{}", first.id))
+        .acting_as(&olga)
+        .header("accept", "text/html, application/xhtml+xml")
+        .header("referer", "http://localhost/oversight/mcp/tokens")
+        .follow_redirects()
+        .await
+        .assert_inertia()
+        .component("vendor/mcp/Tokens")
+        .has_count("tokens", 1)
+        .flash("toast", json!({ "type": "success", "message": "mcp.tokens.revoked" }));
+    app.delete(format!("/oversight/mcp/holders/user:{}/tokens", ada.id))
+        .acting_as(&olga)
+        .header("accept", "text/html, application/xhtml+xml")
+        .header("referer", "http://localhost/oversight/mcp/tokens")
+        .follow_redirects()
+        .await
+        .assert_inertia()
+        .has_count("tokens", 0)
+        .flash(
+            "toast",
+            json!({ "type": "success", "message": "mcp.tokens.revoked_all", "replace": { "count": 1 } }),
+        );
 
     Ok(())
 }

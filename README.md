@@ -18,6 +18,7 @@ routing.api(laravel_rust_mcp::routes::<User>).api_prefix("");
 - **Tools are your pages.** Each tool does what a page of your application does, through the same code and the same policy.
 - **Everything that changes is logged,** in the same transaction, without passwords, keys and other secrets.
 - **Switches for the installation.** MCP as a whole, and each area on, reading only or off, on the package's settings page, as JSON or in the console.
+- **Everyone's tokens at a glance.** Pages with every token and the log, filtered, sorted and paged by the server, showing each person only the holders your application lets them see.
 
 ## Requirements
 
@@ -114,7 +115,7 @@ Users needn't be the only holders. Another kind, such as a service account that 
 
 ## 5. What only your application knows
 
-Your tools, and who may look after MCP. Mount the endpoint among the API routes, which keep no session and check no CSRF token, and the settings under the prefix and behind the guard of your choice:
+Your tools, who may look after MCP, and whose tokens they see. Mount the endpoint among the API routes, which keep no session and check no CSRF token, and the token pages and the settings under the prefixes and behind the guards of your choice:
 
 ```rust,ignore
 .with_routing(|routing, _| {
@@ -122,11 +123,23 @@ Your tools, and who may look after MCP. Mount the endpoint among the API routes,
     routing.web(|route| {
         route
             .prefix("/admin")
-            .middleware(ensure_super_admin)
+            .middleware(RequirePermission::<User>::new(MANAGE_MCP))
             .group(laravel_rust_mcp::admin_routes);
+        route
+            .prefix("/super-admin")
+            .middleware(ensure_super_admin)
+            .group(laravel_rust_mcp::settings_routes);
     });
 })
 ```
+
+Whose tokens and log entries each person on the token pages sees, and whose tokens they may revoke, your application answers through `McpAdministration` (see [Looking after tokens](#looking-after-tokens)). An application whose only holders are its users and where everyone looks after just their own tokens hands in `OwnTokens`:
+
+```rust,ignore
+McpServiceProvider::new([NOTES], tools()).administered_by(OwnTokens::<User>::new())
+```
+
+Without either, the token pages show nothing.
 
 ## 6. Switch it on
 
@@ -137,7 +150,7 @@ laravel mcp:disable
 laravel mcp:enable
 ```
 
-`laravel_rust_mcp::menu()` lists the package's pages for your menu, with their label key, link and flag. Show them to whoever passes the guard you mounted `admin_routes` behind.
+`laravel_rust_mcp::menu()` lists the package's pages you mounted, for your menu, with their label key, link and flag. Show each to whoever passes the guard you mounted it behind.
 
 ## Pages
 
@@ -162,9 +175,9 @@ import { McpUi } from '@/vendor/mcp/ui';
 <McpUi DataTable={DataTable}>{page}</McpUi>
 ```
 
-`DataTable` takes `McpTableProps` from the same file: columns, rows, a label, the text for no rows, and with `query` and `pages` the server sorts, filters and pages the list. The pages also need `react` 19 and `@inertiajs/react` 3.
+`DataTable` takes `McpTableProps` from the same file: columns, rows, a label, the text for no rows, and with `query` and `pages` the server sorts, filters and pages the list. Its `filters` come as data, `McpTableFilter`, a choice among options or a day, so your table draws them with its own filter controls. The pages also need `react` 19 and `@inertiajs/react` 3.
 
-Besides the settings page, `vendor/mcp/components/McpTokens` has `McpTokensSection`, a user's own tokens with a dialog for a new one and the new token shown once, and `McpTokenList` for an administrator's list. `vendor/mcp/components/McpActions` has `McpActionLog`, the log of what tokens did, and `McpActionsSection`, a user's own last entries. The package brings its wording in German and English (`vendor/mcp/i18n`); any text can be overridden under the same key in the translations your pages share.
+Besides the pages for the tokens, the log and the settings, `vendor/mcp/components/McpTokens` has `McpTokensSection`, a user's own tokens with a dialog for a new one and the new token shown once, and `McpTokenList` for an administrator's list. `vendor/mcp/components/McpActions` has `McpActionLog`, the log of what tokens did, and `McpActionsSection`, a user's own last entries. The package brings its wording in German and English (`vendor/mcp/i18n`); any text can be overridden under the same key in the translations your pages share.
 
 ## The endpoint
 
@@ -186,6 +199,33 @@ A tool that writes runs in a transaction together with its entry in `mcp_actions
 
 A change a person makes in the browser to a holder who works only through tokens belongs in the same log, so that it tells the whole story of that holder: `record_from_browser(&me, &holder, "service_accounts_update", arguments)` writes an entry with the source `Web`, no token, and `me` under `by` in its arguments.
 
+## Looking after tokens
+
+The token pages ask your application, through the `McpAdministration` you hand to `administered_by`, before they read any filter or touch any token:
+
+```rust,ignore
+impl McpAdministration for Administration {
+    type Admin = User;
+
+    async fn visible(&self, admin: &User) -> laravel::Result<Visible> {
+        // Everyone's but the super admins', within the list's own query...
+        let hidden = User::query().filter(User::is_super_admin.eq(true)).select_column(User::id);
+        Ok(Visible::Except(vec![HolderIds::new(USER, hidden)]))
+    }
+
+    async fn describe(&self, admin: &User, holders: Vec<Holder>) -> laravel::Result<HashMap<Holder, Described>> {
+        // The holders still there that `admin` may see: their name, where to see them, and whether
+        // `admin` may revoke their tokens...
+    }
+}
+```
+
+- `visible` says whose tokens and entries a person may learn of: `Everyone`, everyone's `Except` holders a query selects, or `Only` some. The lists, their counts and their filters leave out everyone else.
+- `describe` names the holders on a page. One it leaves out is left out of the page, and revoking its tokens, or asking for it by id, answers `404`; one it describes with `may_revoke: false` shows without the button, and revoking answers `403`.
+- `may_name_without_tokens`, `kind_label`, `made_by` and `revoked` have defaults: a filter keeps a holder's name only while it holds a token, a holder has no kind next to its name, the log shows who changed something in the browser by their name, and nothing happens after revoking.
+
+A holder appears in URLs and filters as `<kind>:<id>`, such as `user:5`.
+
 ## Tokens
 
 `issue(&user, NewToken { .. })` makes a token and returns it once in plain text as `cm_<id>_<secret>`. Prove first that whoever asks is the user, such as with their password. The errors of `issue` are the texts `AREAS_REQUIRED`, `AREA_CLOSED` and `TOO_MANY_TOKENS`; translate them by these texts. `tokens_of(&user)` lists a user's tokens, and `ListedToken` is a token as a page shows it, with the URL that revokes it.
@@ -197,6 +237,12 @@ A change a person makes in the browser to a holder who works only through tokens
 | POST | `/mcp` | – | the endpoint, among the API routes |
 | GET | `/mcp/settings` | the settings page | the switches and every area with its state |
 | PUT | `/mcp/settings` | back to the page | the switches as stored |
+| GET | `/mcp/tokens` | everyone's tokens | the tokens with their filters and pages |
+| DELETE | `/mcp/tokens/{mcp_token}` | back, with a toast | 204 |
+| DELETE | `/mcp/holders/{holder}/tokens` | back, with a toast | 204 |
+| GET | `/mcp/actions` | the log | the entries with their filters and pages |
+
+`routes` mounts `/mcp`, `admin_routes` the token pages and `settings_routes` the settings.
 
 `/mcp/settings` takes `{ "enabled": true, "areas": { "notes": "read_only" } }`; an area not named is on, a name no area has is ignored. A client that asks for JSON (`Accept: application/json`) always gets JSON.
 

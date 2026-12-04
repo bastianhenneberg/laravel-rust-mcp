@@ -15,6 +15,8 @@ First release. The package grew inside an application and moved into a repositor
 - `McpHolder` for the application's users and any other kind of holder, `Tool` for the application's tools, `Area` for what a token may reach.
 - A log of every call that changes something, written in the same transaction, without secrets; `prune` to delete old entries, `record_from_browser` for changes made in the browser.
 - Switches for the installation, `McpSettings` under the feature flag `mcp`: MCP as a whole, and each area on, reading only or off.
-- `admin_routes`, the settings at `/mcp/settings`, answering JSON, and with the `ui` feature an Inertia page, written into the application with `laravel mcp:ui` and checked with `assert_ui_current`. The pages and components use the application's shadcn/ui components and its table, handed in with `McpUi`.
+- `admin_routes`, everyone's tokens at `/mcp/tokens` and the log at `/mcp/actions`, filtered, sorted and paged by the server, with revoking one token or all of a holder's. Whom each person sees and may revoke, the application answers through `McpAdministration`, handed in with `administered_by`; `OwnTokens` answers for applications whose only holders are their users. Without an answer, the pages show nothing.
+- `settings_routes`, the settings at `/mcp/settings`.
+- Every page answers JSON, and with the `ui` feature an Inertia page, written into the application with `laravel mcp:ui` and checked with `assert_ui_current`. The pages and components use the application's shadcn/ui components and its table, handed in with `McpUi`, which also draws their filters.
 - Console commands: `mcp:issue-token`, `mcp:tokens`, `mcp:revoke-token`, `mcp:log`, `mcp:enable` and `mcp:disable`.
 - `menu()`, the package's pages as data for the application's menu.

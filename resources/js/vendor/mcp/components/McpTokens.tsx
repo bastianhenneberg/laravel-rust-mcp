@@ -20,7 +20,7 @@ import { Label } from '@/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 
 import { ConfirmDialog, CopyButton, FormActions, FormSection, PasswordField } from '../frame';
-import { type McpTableColumn, type McpTableProps, useDataTable } from '../ui';
+import { type McpTableColumn, type McpTableFilter, type McpTableProps, useDataTable } from '../ui';
 
 type Expiry = 'month' | 'quarter' | 'year' | 'never';
 
@@ -156,7 +156,7 @@ export function McpTokenList({
     tokens: McpToken[];
     query?: McpTableProps<McpToken>['query'];
     pages?: McpTableProps<McpToken>['pages'];
-    filters?: ReactNode;
+    filters?: McpTableFilter[];
     actions?: ReactNode;
 }) {
     const DataTable = useDataTable();

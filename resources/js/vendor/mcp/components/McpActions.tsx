@@ -1,11 +1,11 @@
 import { Link } from '@inertiajs/react';
-import { Fragment, type ReactNode } from 'react';
+import { Fragment } from 'react';
 
 import { type MessageKey, useTranslation } from '../i18n';
 import { Badge } from '@/components/ui/badge';
 
 import { FormSection } from '../frame';
-import { type McpTableColumn, type McpTableProps, useDataTable } from '../ui';
+import { type McpTableColumn, type McpTableFilter, type McpTableProps, useDataTable } from '../ui';
 
 type Outcome = 'done' | 'invalid' | 'denied' | 'failed';
 
@@ -76,7 +76,7 @@ export function McpActionLog({
     holders?: boolean;
     query?: McpTableProps<McpActionEntry>['query'];
     pages?: McpTableProps<McpActionEntry>['pages'];
-    filters?: ReactNode;
+    filters?: McpTableFilter[];
 }) {
     const DataTable = useDataTable();
     const { t, locale } = useTranslation();

@@ -8,23 +8,33 @@ use serde::Serialize;
 pub struct MenuItem {
     /// The key of its name in the package's wording, such as `mcp.settings.title`.
     pub label: &'static str,
-    /// Where it is, as the application mounted [`admin_routes`](crate::admin_routes).
+    /// Where it is, as the application mounted [`admin_routes`](crate::admin_routes) or
+    /// [`settings_routes`](crate::settings_routes).
     pub href: String,
-    /// The flag the page switches: `mcp`, stored as [`McpSettings`](crate::McpSettings). The page answers while it is
-    /// off, so MCP can be switched on again.
+    /// The flag that switches MCP, `mcp`, stored as [`McpSettings`](crate::McpSettings). The pages answer while it is
+    /// off, so tokens can still be looked after and MCP switched on again.
     pub flag: &'static str,
 }
 
-/// The pages of the package, in menu order. Who may open them is the application's to check, with the permission it
-/// guards [`admin_routes`](crate::admin_routes) with.
-///
-/// # Errors
-///
-/// When [`admin_routes`](crate::admin_routes) aren't mounted.
-pub fn menu() -> laravel::Result<Vec<MenuItem>> {
-    Ok(vec![MenuItem {
-        label: "mcp.settings.title",
-        href: route!(crate::administration::show)?,
-        flag: "mcp",
-    }])
+/// The pages of the package the application mounted, in menu order. Who may open them is the application's to check,
+/// with the guards it mounted [`admin_routes`](crate::admin_routes) and [`settings_routes`](crate::settings_routes)
+/// behind.
+#[must_use]
+pub fn menu() -> Vec<MenuItem> {
+    let pages = [
+        ("mcp.overview.tokens_title", route!(crate::oversight::tokens::index)),
+        ("mcp.overview.actions_title", route!(crate::oversight::actions::index)),
+        ("mcp.settings.title", route!(crate::administration::show)),
+    ];
+
+    pages
+        .into_iter()
+        .filter_map(|(label, href)| {
+            Some(MenuItem {
+                label,
+                href: href.ok()?,
+                flag: "mcp",
+            })
+        })
+        .collect()
 }

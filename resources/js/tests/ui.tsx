@@ -7,7 +7,22 @@ import { type McpTableProps, McpUi } from '../vendor/mcp/ui';
 function DataTable<T extends object>({ label, columns, rows, rowKey, empty, filters, actions }: McpTableProps<T>) {
     return (
         <>
-            {filters}
+            {filters?.map((filter) => (
+                <label key={filter.name}>
+                    {filter.label}
+                    {filter.kind === 'select' ? (
+                        <select name={filter.name}>
+                            {filter.options.map((option) => (
+                                <option key={option.value} value={option.value}>
+                                    {option.label}
+                                </option>
+                            ))}
+                        </select>
+                    ) : (
+                        <input type="date" name={filter.name} />
+                    )}
+                </label>
+            ))}
             {actions}
             <table aria-label={label}>
                 <thead>

@@ -16,6 +16,7 @@ mod area;
 mod audit;
 mod commands;
 mod menu;
+mod oversight;
 mod server;
 mod settings;
 mod token;
@@ -35,6 +36,8 @@ pub use administration::SwitchedSettings;
 pub use area::{Area, Areas, McpHolder, OfferedArea, USER};
 pub use audit::{McpAction, Outcome, SecretFields, Source, prune, record_from_browser};
 pub use menu::{MenuItem, menu};
+pub use oversight::actions::ListedAction;
+pub use oversight::{Described, Holder, HolderIds, McpAdministration, OwnTokens, Revoked, Visible};
 pub use settings::{AreaState, McpSettings};
 pub use token::{
     AREA_CLOSED, AREAS_REQUIRED, CONNECTED_WITHIN_MINUTES, Expiry, Issued, ListedToken, McpToken, NewToken,
@@ -53,6 +56,7 @@ pub struct McpServiceProvider<U: McpHolder + 'static> {
     tools: Tools<U>,
     secrets: SecretFields,
     token_limit: TokenLimit,
+    administration: oversight::Administration,
     user: PhantomData<fn() -> U>,
 }
 
@@ -66,6 +70,7 @@ impl<U: McpHolder + 'static> McpServiceProvider<U> {
             tools: Tools::new(tools),
             secrets: SecretFields::default(),
             token_limit: TokenLimit::DEFAULT,
+            administration: oversight::Administration::nobody(),
             user: PhantomData,
         }
     }
@@ -85,6 +90,14 @@ impl<U: McpHolder + 'static> McpServiceProvider<U> {
         self.token_limit = TokenLimit(count);
         self
     }
+
+    /// Answers through `administration` whose tokens and log entries the people behind
+    /// [`admin_routes`] may see, and whose tokens they may revoke. Without it, they see none.
+    #[must_use]
+    pub fn administered_by(mut self, administration: impl McpAdministration) -> Self {
+        self.administration = oversight::Administration::of(administration);
+        self
+    }
 }
 
 impl<U: McpHolder + 'static> std::fmt::Debug for McpServiceProvider<U> {
@@ -94,6 +107,7 @@ impl<U: McpHolder + 'static> std::fmt::Debug for McpServiceProvider<U> {
             .field("tools", &self.tools)
             .field("secrets", &self.secrets)
             .field("token_limit", &self.token_limit)
+            .field("administration", &self.administration)
             .finish()
     }
 }
@@ -107,6 +121,8 @@ impl<U: McpHolder + 'static> ServiceProvider for McpServiceProvider<U> {
         app.instance(self.tools.clone());
         app.instance(self.secrets.clone());
         app.instance(self.token_limit);
+        app.instance(self.administration.clone());
+        app.instance(oversight::WritingTools(oversight::writing_tools::<U>));
     }
 }
 
@@ -122,7 +138,10 @@ pub fn routes<U: McpHolder + 'static>(route: &mut Router) {
         .middleware(LimitBody::bytes(256 * 1024));
 }
 
-/// The routes for whoever looks after MCP: the settings page, `/mcp/settings`, which switches MCP and its areas.
+/// The pages for whoever looks after MCP: everyone's tokens at `/mcp/tokens`, and the log at `/mcp/actions`.
+///
+/// They also revoke one token, or all of a holder's. What each person sees there and may revoke, the application
+/// answers through [`McpAdministration`].
 ///
 /// Mount them among the application's web routes, under the prefix and behind the guard you choose; they answer
 /// JSON to a client that asks for it, and without the `ui` feature to every client.
@@ -130,12 +149,33 @@ pub fn routes<U: McpHolder + 'static>(route: &mut Router) {
 /// ```ignore
 /// routing.web(|route| {
 ///     route
-///         .prefix("/admin")
-///         .middleware(ensure_super_admin)
+///         .prefix("/administration")
+///         .middleware(RequirePermission::<User>::new(MANAGE_MCP))
 ///         .group(laravel_rust_mcp::admin_routes);
 /// });
 /// ```
 pub fn admin_routes(route: &mut Router) {
+    route.get("/mcp/tokens", oversight::tokens::index);
+    route.delete("/mcp/tokens/{mcp_token}", oversight::tokens::destroy);
+    route.delete("/mcp/holders/{holder}/tokens", oversight::tokens::revoke_all);
+    route.get("/mcp/actions", oversight::actions::index);
+}
+
+/// The settings page, `/mcp/settings`, which switches MCP and its areas for the whole installation.
+///
+/// Mount it among the application's web routes, under the prefix and behind the guard you choose, usually a stricter
+/// one than [`admin_routes`]'s; it answers JSON to a client that asks for it, and without the `ui` feature to every
+/// client.
+///
+/// ```ignore
+/// routing.web(|route| {
+///     route
+///         .prefix("/super-admin")
+///         .middleware(ensure_super_admin)
+///         .group(laravel_rust_mcp::settings_routes);
+/// });
+/// ```
+pub fn settings_routes(route: &mut Router) {
     route.get("/mcp/settings", administration::show);
     route.put("/mcp/settings", administration::update);
 }

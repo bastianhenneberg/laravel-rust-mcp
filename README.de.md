@@ -18,6 +18,7 @@ routing.api(laravel_rust_mcp::routes::<User>).api_prefix("");
 - **Werkzeuge sind deine Seiten.** Jedes Werkzeug tut, was eine Seite deiner Anwendung tut, mit demselben Code und derselben Policy.
 - **Alles, was sich ändert, steht im Protokoll,** in derselben Transaktion, ohne Passwörter, Schlüssel und andere Geheimnisse.
 - **Schalter für die Installation.** MCP als Ganzes und jeder Bereich an, nur lesen oder aus, auf der Einstellungsseite des Pakets, als JSON oder in der Konsole.
+- **Alle Tokens im Blick.** Seiten mit jedem Token und dem Protokoll, vom Server gefiltert, sortiert und geblättert. Jeder sieht nur die Inhaber, die deine Anwendung ihn sehen lässt.
 
 ## Voraussetzungen
 
@@ -114,7 +115,7 @@ Benutzer müssen nicht die einzigen Inhaber sein. Eine andere Art, etwa ein Dien
 
 ## 5. Was nur deine Anwendung weiß
 
-Deine Werkzeuge, und wer sich um MCP kümmern darf. Hänge den Endpunkt zu den API-Routen, die keine Sitzung halten und kein CSRF-Token prüfen, und die Einstellungen unter das Präfix und hinter die Prüfung deiner Wahl:
+Deine Werkzeuge, wer sich um MCP kümmern darf, und wessen Tokens er sieht. Hänge den Endpunkt zu den API-Routen, die keine Sitzung halten und kein CSRF-Token prüfen, und die Token-Seiten und die Einstellungen unter die Präfixe und hinter die Prüfungen deiner Wahl:
 
 ```rust,ignore
 .with_routing(|routing, _| {
@@ -122,11 +123,23 @@ Deine Werkzeuge, und wer sich um MCP kümmern darf. Hänge den Endpunkt zu den A
     routing.web(|route| {
         route
             .prefix("/admin")
-            .middleware(ensure_super_admin)
+            .middleware(RequirePermission::<User>::new(MANAGE_MCP))
             .group(laravel_rust_mcp::admin_routes);
+        route
+            .prefix("/super-admin")
+            .middleware(ensure_super_admin)
+            .group(laravel_rust_mcp::settings_routes);
     });
 })
 ```
+
+Wessen Tokens und Protokolleinträge jemand auf den Token-Seiten sieht und wessen Tokens er widerrufen darf, beantwortet deine Anwendung über `McpAdministration` (siehe [Tokens verwalten](#tokens-verwalten)). Eine Anwendung, deren einzige Inhaber ihre Benutzer sind und in der jeder nur seine eigenen Tokens verwaltet, gibt `OwnTokens` an:
+
+```rust,ignore
+McpServiceProvider::new([NOTES], tools()).administered_by(OwnTokens::<User>::new())
+```
+
+Ohne eines von beiden zeigen die Token-Seiten nichts.
 
 ## 6. Einschalten
 
@@ -137,7 +150,7 @@ laravel mcp:disable
 laravel mcp:enable
 ```
 
-`laravel_rust_mcp::menu()` liefert die Seiten des Pakets für dein Menü, mit Textschlüssel, Link und Flag. Zeige sie jedem, der die Prüfung besteht, hinter die du `admin_routes` gehängt hast.
+`laravel_rust_mcp::menu()` liefert die Seiten des Pakets, die du eingehängt hast, für dein Menü, mit Textschlüssel, Link und Flag. Zeige jede jedem, der die Prüfung besteht, hinter die du sie gehängt hast.
 
 ## Seiten
 
@@ -162,9 +175,9 @@ import { McpUi } from '@/vendor/mcp/ui';
 <McpUi DataTable={DataTable}>{page}</McpUi>
 ```
 
-`DataTable` bekommt `McpTableProps` aus derselben Datei: Spalten, Zeilen, eine Beschriftung, den Text für keine Zeilen, und mit `query` und `pages` sortiert, filtert und blättert der Server die Liste. Außerdem brauchen die Seiten `react` 19 und `@inertiajs/react` 3.
+`DataTable` bekommt `McpTableProps` aus derselben Datei: Spalten, Zeilen, eine Beschriftung, den Text für keine Zeilen, und mit `query` und `pages` sortiert, filtert und blättert der Server die Liste. Ihre `filters` kommen als Daten, `McpTableFilter`, eine Auswahl unter Optionen oder ein Tag, damit deine Tabelle sie mit ihren eigenen Filtern zeichnet. Außerdem brauchen die Seiten `react` 19 und `@inertiajs/react` 3.
 
-Neben der Einstellungsseite hat `vendor/mcp/components/McpTokens` den `McpTokensSection`, die eigenen Tokens eines Benutzers mit einem Dialog für ein neues und dem neuen, einmal gezeigt, und `McpTokenList` für die Liste eines Administrators. `vendor/mcp/components/McpActions` hat `McpActionLog`, das Protokoll dessen, was Tokens getan haben, und `McpActionsSection`, die letzten eigenen Einträge eines Benutzers. Das Paket bringt seine Texte auf Deutsch und Englisch mit (`vendor/mcp/i18n`); jeden Text kannst du unter demselben Schlüssel in den Übersetzungen überschreiben, die deine Seiten teilen.
+Neben den Seiten für Tokens, Protokoll und Einstellungen hat `vendor/mcp/components/McpTokens` den `McpTokensSection`, die eigenen Tokens eines Benutzers mit einem Dialog für ein neues und dem neuen, einmal gezeigt, und `McpTokenList` für die Liste eines Administrators. `vendor/mcp/components/McpActions` hat `McpActionLog`, das Protokoll dessen, was Tokens getan haben, und `McpActionsSection`, die letzten eigenen Einträge eines Benutzers. Das Paket bringt seine Texte auf Deutsch und Englisch mit (`vendor/mcp/i18n`); jeden Text kannst du unter demselben Schlüssel in den Übersetzungen überschreiben, die deine Seiten teilen.
 
 ## Der Endpunkt
 
@@ -186,6 +199,33 @@ Ein Werkzeug, das schreibt, läuft in einer Transaktion zusammen mit seinem Eint
 
 Eine Änderung, die ein Mensch im Browser an einem Inhaber vornimmt, der nur über Tokens arbeitet, gehört ins selbe Protokoll, damit es die ganze Geschichte dieses Inhabers erzählt: `record_from_browser(&me, &holder, "service_accounts_update", arguments)` schreibt einen Eintrag mit der Quelle `Web`, ohne Token und mit `me` unter `by` in seinen Argumenten.
 
+## Tokens verwalten
+
+Die Token-Seiten fragen deine Anwendung über die `McpAdministration`, die du `administered_by` gibst, bevor sie einen Filter lesen oder ein Token anfassen:
+
+```rust,ignore
+impl McpAdministration for Administration {
+    type Admin = User;
+
+    async fn visible(&self, admin: &User) -> laravel::Result<Visible> {
+        // Die aller außer den Super-Admins, in der Abfrage der Liste selbst...
+        let hidden = User::query().filter(User::is_super_admin.eq(true)).select_column(User::id);
+        Ok(Visible::Except(vec![HolderIds::new(USER, hidden)]))
+    }
+
+    async fn describe(&self, admin: &User, holders: Vec<Holder>) -> laravel::Result<HashMap<Holder, Described>> {
+        // Die Inhaber, die es noch gibt und die `admin` sehen darf: ihr Name, wo man sie sieht, und ob
+        // `admin` ihre Tokens widerrufen darf...
+    }
+}
+```
+
+- `visible` sagt, von wessen Tokens und Einträgen jemand erfahren darf: `Everyone`, alle `Except` die Inhaber, die eine Abfrage auswählt, oder `Only` einige. Listen, ihre Zahlen und ihre Filter lassen alle anderen weg.
+- `describe` benennt die Inhaber auf einer Seite. Einen, den es weglässt, lässt auch die Seite weg, und das Widerrufen seiner Tokens oder die Frage nach ihm per ID antwortet `404`. Einen mit `may_revoke: false` zeigt sie ohne Knopf, und Widerrufen antwortet `403`.
+- `may_name_without_tokens`, `kind_label`, `made_by` und `revoked` haben Vorgaben: Ein Filter behält den Namen eines Inhabers nur, solange er ein Token hat, neben dem Namen steht keine Art, das Protokoll zeigt, wer im Browser etwas geändert hat, mit seinem Namen, und nach dem Widerrufen geschieht nichts weiter.
+
+In URLs und Filtern steht ein Inhaber als `<art>:<id>`, etwa `user:5`.
+
 ## Tokens
 
 `issue(&user, NewToken { .. })` macht ein Token und gibt es einmal im Klartext zurück, als `cm_<id>_<geheimnis>`. Stelle vorher fest, dass der Fragende der Benutzer ist, etwa mit seinem Passwort. Die Fehler von `issue` sind die Texte `AREAS_REQUIRED`, `AREA_CLOSED` und `TOO_MANY_TOKENS`; übersetze sie über diese Texte. `tokens_of(&user)` listet die Tokens eines Benutzers, und `ListedToken` ist ein Token, wie eine Seite es zeigt, mit der URL, die es widerruft.
@@ -197,6 +237,12 @@ Eine Änderung, die ein Mensch im Browser an einem Inhaber vornimmt, der nur üb
 | POST | `/mcp` | – | der Endpunkt, unter den API-Routen |
 | GET | `/mcp/settings` | die Einstellungsseite | die Schalter und jeder Bereich mit seinem Zustand |
 | PUT | `/mcp/settings` | zurück zur Seite | die Schalter, wie gespeichert |
+| GET | `/mcp/tokens` | die Tokens aller | die Tokens mit Filtern und Seiten |
+| DELETE | `/mcp/tokens/{mcp_token}` | zurück, mit Toast | 204 |
+| DELETE | `/mcp/holders/{holder}/tokens` | zurück, mit Toast | 204 |
+| GET | `/mcp/actions` | das Protokoll | die Einträge mit Filtern und Seiten |
+
+`routes` hängt `/mcp` ein, `admin_routes` die Token-Seiten und `settings_routes` die Einstellungen.
 
 `/mcp/settings` nimmt `{ "enabled": true, "areas": { "notes": "read_only" } }`; ein nicht genannter Bereich ist an, ein Name, den kein Bereich hat, wird übergangen. Ein Client, der JSON verlangt (`Accept: application/json`), bekommt immer JSON.
 

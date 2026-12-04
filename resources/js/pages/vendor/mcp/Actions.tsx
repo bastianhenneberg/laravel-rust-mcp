@@ -1,0 +1,93 @@
+import { Link, setLayoutProps, usePage } from '@inertiajs/react';
+import { useEffect } from 'react';
+
+import { Button } from '@/components/ui/button';
+
+import { type McpActionEntry, McpActionLog } from '../../../vendor/mcp/components/McpActions';
+import { PageHeader } from '../../../vendor/mcp/frame';
+import { useTranslation } from '../../../vendor/mcp/i18n';
+import { type McpTableFilter, type McpTableProps } from '../../../vendor/mcp/ui';
+
+type Outcome = McpActionEntry['outcome'];
+
+interface ActionsProps {
+    actions: McpActionEntry[];
+    pages: NonNullable<McpTableProps<McpActionEntry>['pages']>;
+    query: {
+        holder: string | null;
+        token: number | null;
+        tool: string | null;
+        outcome: Outcome | null;
+        from: string | null;
+        to: string | null;
+        sort: string;
+        direction: 'asc' | 'desc';
+    };
+    /** Such as `user:5`, by the name of their latest entry. */
+    holders: { id: string; name: string }[];
+    /** The tokens of the holder filtered by, if any. */
+    tokens: { id: number; name: string }[];
+    tools: string[];
+    outcomes: Outcome[];
+    token_list: string;
+}
+
+export default function Actions({ actions, pages, query, holders, tokens, tools, outcomes, token_list }: ActionsProps) {
+    const { t } = useTranslation();
+    const { url } = usePage();
+    const title = t('mcp.overview.actions_title');
+
+    useEffect(() => {
+        setLayoutProps({ breadcrumbs: [{ title, href: url }] });
+    }, [title, url]);
+
+    const filters: McpTableFilter[] = [
+        {
+            kind: 'select',
+            name: 'holder',
+            label: t('mcp.overview.holder'),
+            options: holders.map((holder) => ({ value: holder.id, label: holder.name })),
+            clears: ['token'],
+        },
+        ...(query.holder !== null && tokens.length > 0
+            ? [
+                  {
+                      kind: 'select',
+                      name: 'token',
+                      label: t('mcp.overview.token'),
+                      options: tokens.map((token) => ({ value: token.id, label: token.name })),
+                  } satisfies McpTableFilter,
+              ]
+            : []),
+        {
+            kind: 'select',
+            name: 'tool',
+            label: t('mcp.overview.tool'),
+            options: tools.map((tool) => ({ value: tool, label: tool })),
+        },
+        {
+            kind: 'select',
+            name: 'outcome',
+            label: t('mcp.overview.outcome'),
+            options: outcomes.map((outcome) => ({ value: outcome, label: t(`mcp.actions.outcomes.${outcome}`) })),
+        },
+        { kind: 'date', name: 'from', label: t('mcp.overview.from') },
+        { kind: 'date', name: 'to', label: t('mcp.overview.to') },
+    ];
+
+    return (
+        <>
+            <PageHeader
+                title={title}
+                description={t('mcp.overview.actions_hint')}
+                actions={
+                    <Button variant="outline" asChild>
+                        <Link href={token_list}>{t('mcp.overview.tokens_title')}</Link>
+                    </Button>
+                }
+            />
+
+            <McpActionLog actions={actions} holders query={query} pages={pages} filters={filters} />
+        </>
+    );
+}

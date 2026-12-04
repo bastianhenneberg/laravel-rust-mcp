@@ -6,11 +6,13 @@ import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import Settings from '../../pages/vendor/mcp/Settings';
 import { type MessageKey, messages } from '../../vendor/mcp/i18n';
 
+const save = vi.spyOn(router, 'put');
+
 describe.each(['de', 'en'])('Settings (%s)', (locale) => {
     const t = (key: string) => messages[locale][`mcp.settings.${key}` as MessageKey];
 
     beforeEach(() => {
-        vi.mocked(router.put).mockClear();
+        save.mockClear();
         vi.mocked(usePage).mockReturnValue({
             url: '/admin/mcp/settings',
             props: { locale, translations: { app: { areas: { notes: 'Notizen / Notes' } } } },
@@ -39,7 +41,7 @@ describe.each(['de', 'en'])('Settings (%s)', (locale) => {
     it('saves at once when MCP is switched off, keeping the areas', async () => {
         await userEvent.click(screen.getByRole('switch', { name: t('enabled') }));
 
-        expect(router.put).toHaveBeenCalledWith(
+        expect(save).toHaveBeenCalledWith(
             '/admin/mcp/settings',
             { enabled: false, areas: { notes: 'on', admin: 'off' } },
             { preserveScroll: true },
@@ -49,7 +51,7 @@ describe.each(['de', 'en'])('Settings (%s)', (locale) => {
     it('saves at once when an area is switched to reading only', async () => {
         await userEvent.click(screen.getAllByRole('radio', { name: t('states.read_only') })[0]);
 
-        expect(router.put).toHaveBeenCalledWith(
+        expect(save).toHaveBeenCalledWith(
             '/admin/mcp/settings',
             { enabled: true, areas: { notes: 'read_only', admin: 'off' } },
             { preserveScroll: true },

@@ -17,12 +17,23 @@ import { useTranslation } from './i18n';
 
 // The frame of the package's pages and sections: a header across the full width, form sections with their
 // title and explanation on the left and the fields on the right, and the few pieces they share...
-export function PageHeader({ title, description }: { title: string; description?: string }) {
+export function PageHeader({
+    title,
+    description,
+    actions,
+}: {
+    title: string;
+    description?: string;
+    actions?: ReactNode;
+}) {
     return (
-        <header className="grid gap-1">
+        <header className="flex flex-wrap items-end justify-between gap-4">
             <Head title={title} />
-            <h1 className="text-xl font-semibold">{title}</h1>
-            {description && <p className="text-sm text-muted-foreground">{description}</p>}
+            <div className="grid gap-1">
+                <h1 className="text-xl font-semibold">{title}</h1>
+                {description && <p className="text-sm text-muted-foreground">{description}</p>}
+            </div>
+            {actions && <div className="flex items-center gap-2">{actions}</div>}
         </header>
     );
 }

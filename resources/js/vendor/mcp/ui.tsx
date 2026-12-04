@@ -11,6 +11,18 @@ export interface McpTableColumn<T> {
     className?: string;
 }
 
+/** A filter above a list, as the application draws its filters: `name` is the query parameter the server reads. */
+export type McpTableFilter =
+    | {
+          kind: 'select';
+          name: string;
+          label: string;
+          options: { value: string | number; label: string }[];
+          /** Filters that only make sense within this one's choice, such as a token of the chosen account. */
+          clears?: string[];
+      }
+    | { kind: 'date'; name: string; label: string };
+
 /** A list as the application draws all of its lists; with `query` and `pages` the server sorts, filters and pages it. */
 export interface McpTableProps<T> {
     id: string;
@@ -21,7 +33,7 @@ export interface McpTableProps<T> {
     empty: string;
     query?: Record<string, string | number | null>;
     pages?: { current: number; last: number; total: number; previous: string | null; next: string | null };
-    filters?: ReactNode;
+    filters?: McpTableFilter[];
     actions?: ReactNode;
 }
 

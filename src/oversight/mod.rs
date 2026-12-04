@@ -1,0 +1,373 @@
+//! Everyone's tokens and the log of what they did, for whoever looks after MCP: the pages behind
+//! [`admin_routes`](crate::admin_routes), and what the application answers for them through [`McpAdministration`].
+
+pub(crate) mod actions;
+pub(crate) mod listing;
+pub(crate) mod tokens;
+
+use std::collections::HashMap;
+use std::fmt;
+use std::marker::PhantomData;
+use std::pin::Pin;
+use std::str::FromStr;
+use std::sync::Arc;
+
+use laravel::auth::Authenticatable;
+use laravel::db::{self, Condition, col};
+use laravel::prelude::*;
+use serde::Serialize;
+
+use crate::McpHolder;
+
+/// A holder of tokens as the lists and the URL name it, `<kind>:<id>` such as `user:5`: user 5 and service account
+/// 5 are two holders.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[serde(into = "String")]
+pub struct Holder {
+    /// The kind it is stored as, such as [`USER`](crate::USER).
+    pub kind: String,
+    /// Its key among holders of its kind.
+    pub id: i64,
+}
+
+impl Holder {
+    /// The holder of `kind` with `id`.
+    #[must_use]
+    pub fn new(kind: impl Into<String>, id: i64) -> Self {
+        Self { kind: kind.into(), id }
+    }
+
+    /// The holder `holder` is.
+    #[must_use]
+    pub fn of(holder: &impl McpHolder) -> Self {
+        Self::new(holder.holder_kind(), holder.mcp_holder_id())
+    }
+}
+
+impl fmt::Display for Holder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}:{}", self.kind, self.id)
+    }
+}
+
+impl From<Holder> for String {
+    fn from(holder: Holder) -> Self {
+        holder.to_string()
+    }
+}
+
+impl FromStr for Holder {
+    type Err = ();
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let (kind, id) = text.split_once(':').ok_or(())?;
+
+        Ok(Self::new(kind, id.parse().ok().ok_or(())?))
+    }
+}
+
+/// Whose tokens and log entries someone may learn of. Everyone else is left out of every list, count and filter, and
+/// asking for them by id answers as if they didn't exist.
+#[derive(Debug)]
+pub enum Visible {
+    /// Everyone's.
+    Everyone,
+    /// Everyone's but those of these holders, each set a query for the ids of one kind, such as the super admins.
+    Except(Vec<HolderIds>),
+    /// Only those of these holders, such as one's own.
+    Only(Vec<Holder>),
+}
+
+/// Holders of one kind, as a query that selects their ids, so a list leaves them out within its own query.
+#[derive(Debug)]
+pub struct HolderIds {
+    kind: &'static str,
+    ids: db::Builder,
+}
+
+impl HolderIds {
+    /// The holders of `kind` whose ids `ids` selects, such as
+    /// `User::query().filter(User::is_super_admin.eq(true)).select_column(User::id)`.
+    #[must_use]
+    pub fn new(kind: &'static str, ids: db::Builder) -> Self {
+        Self { kind, ids }
+    }
+}
+
+impl Visible {
+    /// The condition on a table with `holder_type` and `holder_id` that keeps only what may be seen.
+    pub(crate) fn condition(self) -> Condition {
+        match self {
+            Visible::Everyone => db::all(Vec::<Condition>::new()),
+            Visible::Except(sets) => db::all(
+                sets.into_iter()
+                    .map(|set| col("holder_type").ne(set.kind) | col("holder_id").is_not_in(set.ids)),
+            ),
+            Visible::Only(holders) => db::any(
+                holders
+                    .into_iter()
+                    .map(|holder| col("holder_type").eq(holder.kind) & col("holder_id").eq(holder.id)),
+            ),
+        }
+    }
+}
+
+/// A holder as someone looking after MCP sees it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Described {
+    /// Its name.
+    pub name: String,
+    /// Where they see the account, if they may.
+    pub href: Option<String>,
+    /// Whether they may revoke its tokens.
+    pub may_revoke: bool,
+}
+
+/// What was revoked, as [`McpAdministration::revoked`] hears of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Revoked {
+    /// One token, by its name.
+    Token(String),
+    /// Every token of the holder, by how many there were.
+    All(u64),
+}
+
+/// What only the application knows about the people who look after MCP: whose tokens they may see, how a holder
+/// shows for them, and whether they may revoke its tokens.
+///
+/// The package asks before it reads any input, and leaves out whatever [`visible`](Self::visible) and
+/// [`describe`](Self::describe) leave out. Hand it to the provider with
+/// [`administered_by`](crate::McpServiceProvider::administered_by); an application whose only holders are its users
+/// may hand in [`OwnTokens`]. Without either, the pages show nothing.
+pub trait McpAdministration: Send + Sync + 'static {
+    /// The person signed in on the pages.
+    type Admin: Authenticatable + Send + Sync + 'static;
+
+    /// Whose tokens and log entries `admin` may learn of.
+    fn visible(&self, admin: &Self::Admin) -> impl Future<Output = laravel::Result<Visible>> + Send;
+
+    /// The holders among `holders` that are still there and that `admin` may learn of, as they show for them. A
+    /// holder missing from the answer is left out, and asking for it answers `404`.
+    fn describe(
+        &self,
+        admin: &Self::Admin,
+        holders: Vec<Holder>,
+    ) -> impl Future<Output = laravel::Result<HashMap<Holder, Described>>> + Send;
+
+    /// Whether `admin` may learn of `holder` while it holds no token, so a filter on it keeps its name after its last
+    /// token is gone. By default not.
+    fn may_name_without_tokens(
+        &self,
+        admin: &Self::Admin,
+        holder: &Holder,
+    ) -> impl Future<Output = laravel::Result<bool>> + Send {
+        let _ = (admin, holder);
+        std::future::ready(Ok(false))
+    }
+
+    /// What a holder of `kind` is called next to its name, such as "service account"; nothing for the application's
+    /// users.
+    fn kind_label(&self, kind: &str) -> Option<String> {
+        let _ = kind;
+        None
+    }
+
+    /// Who made a change in the browser, as `admin` may read it: by default `name`.
+    fn made_by(
+        &self,
+        admin: &Self::Admin,
+        by: &Holder,
+        name: &str,
+    ) -> impl Future<Output = laravel::Result<String>> + Send {
+        let _ = (admin, by);
+        std::future::ready(Ok(name.to_owned()))
+    }
+
+    /// After `admin` revoked tokens of `holder`, such as to note it in the log of a holder that works only through
+    /// tokens. By default nothing.
+    fn revoked(
+        &self,
+        admin: &Self::Admin,
+        holder: &Holder,
+        revoked: Revoked,
+    ) -> impl Future<Output = laravel::Result<()>> + Send {
+        let _ = (admin, holder, revoked);
+        std::future::ready(Ok(()))
+    }
+}
+
+/// The answers of an application whose only holders are its users, of type `U`: everyone sees and revokes only
+/// their own tokens.
+pub struct OwnTokens<U>(PhantomData<fn() -> U>);
+
+impl<U> OwnTokens<U> {
+    /// The answers for users of type `U`.
+    #[must_use]
+    pub fn new() -> Self {
+        Self(PhantomData)
+    }
+}
+
+impl<U> Default for OwnTokens<U> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<U> fmt::Debug for OwnTokens<U> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("OwnTokens")
+    }
+}
+
+impl<U: McpHolder + Authenticatable> McpAdministration for OwnTokens<U> {
+    type Admin = U;
+
+    fn visible(&self, admin: &U) -> impl Future<Output = laravel::Result<Visible>> + Send {
+        std::future::ready(Ok(Visible::Only(vec![Holder::of(admin)])))
+    }
+
+    fn describe(
+        &self,
+        admin: &U,
+        holders: Vec<Holder>,
+    ) -> impl Future<Output = laravel::Result<HashMap<Holder, Described>>> + Send {
+        let me = Holder::of(admin);
+
+        std::future::ready(Ok(holders
+            .into_iter()
+            .filter(|holder| *holder == me)
+            .map(|holder| {
+                let described = Described {
+                    name: admin.holder_name(),
+                    href: None,
+                    may_revoke: true,
+                };
+                (holder, described)
+            })
+            .collect()))
+    }
+}
+
+type Boxed<'a, T> = Pin<Box<dyn Future<Output = laravel::Result<T>> + Send + 'a>>;
+
+/// [`McpAdministration`] without its admin type, so the routes need none: each call finds the person behind the
+/// request itself.
+pub(crate) trait Administer: Send + Sync {
+    fn visible<'a>(&'a self, request: &'a Request) -> Boxed<'a, Visible>;
+    fn describe<'a>(&'a self, request: &'a Request, holders: Vec<Holder>) -> Boxed<'a, HashMap<Holder, Described>>;
+    fn may_name_without_tokens<'a>(&'a self, request: &'a Request, holder: &'a Holder) -> Boxed<'a, bool>;
+    fn kind_label(&self, kind: &str) -> Option<String>;
+    fn made_by<'a>(&'a self, request: &'a Request, by: &'a Holder, name: &'a str) -> Boxed<'a, String>;
+    fn revoked<'a>(&'a self, request: &'a Request, holder: &'a Holder, revoked: Revoked) -> Boxed<'a, ()>;
+}
+
+async fn admin<A: McpAdministration>(request: &Request) -> laravel::Result<A::Admin> {
+    let admin: Option<A::Admin> = request.user().await?;
+
+    admin.ok_or_else(|| laravel::abort(401))
+}
+
+struct Erased<A>(A);
+
+impl<A: McpAdministration> Administer for Erased<A> {
+    fn visible<'a>(&'a self, request: &'a Request) -> Boxed<'a, Visible> {
+        Box::pin(async move { self.0.visible(&admin::<A>(request).await?).await })
+    }
+
+    fn describe<'a>(&'a self, request: &'a Request, holders: Vec<Holder>) -> Boxed<'a, HashMap<Holder, Described>> {
+        Box::pin(async move { self.0.describe(&admin::<A>(request).await?, holders).await })
+    }
+
+    fn may_name_without_tokens<'a>(&'a self, request: &'a Request, holder: &'a Holder) -> Boxed<'a, bool> {
+        Box::pin(async move {
+            self.0
+                .may_name_without_tokens(&admin::<A>(request).await?, holder)
+                .await
+        })
+    }
+
+    fn kind_label(&self, kind: &str) -> Option<String> {
+        self.0.kind_label(kind)
+    }
+
+    fn made_by<'a>(&'a self, request: &'a Request, by: &'a Holder, name: &'a str) -> Boxed<'a, String> {
+        Box::pin(async move { self.0.made_by(&admin::<A>(request).await?, by, name).await })
+    }
+
+    fn revoked<'a>(&'a self, request: &'a Request, holder: &'a Holder, revoked: Revoked) -> Boxed<'a, ()> {
+        Box::pin(async move { self.0.revoked(&admin::<A>(request).await?, holder, revoked).await })
+    }
+}
+
+/// The answers when the application gave none: nobody's tokens are seen.
+struct Nobody;
+
+impl Administer for Nobody {
+    fn visible<'a>(&'a self, _: &'a Request) -> Boxed<'a, Visible> {
+        Box::pin(std::future::ready(Ok(Visible::Only(Vec::new()))))
+    }
+
+    fn describe<'a>(&'a self, _: &'a Request, _: Vec<Holder>) -> Boxed<'a, HashMap<Holder, Described>> {
+        Box::pin(std::future::ready(Ok(HashMap::new())))
+    }
+
+    fn may_name_without_tokens<'a>(&'a self, _: &'a Request, _: &'a Holder) -> Boxed<'a, bool> {
+        Box::pin(std::future::ready(Ok(false)))
+    }
+
+    fn kind_label(&self, _: &str) -> Option<String> {
+        None
+    }
+
+    fn made_by<'a>(&'a self, _: &'a Request, _: &'a Holder, name: &'a str) -> Boxed<'a, String> {
+        Box::pin(std::future::ready(Ok(name.to_owned())))
+    }
+
+    fn revoked<'a>(&'a self, _: &'a Request, _: &'a Holder, _: Revoked) -> Boxed<'a, ()> {
+        Box::pin(std::future::ready(Ok(())))
+    }
+}
+
+/// The application's answers, as the provider keeps them.
+#[derive(Clone)]
+pub(crate) struct Administration(pub(crate) Arc<dyn Administer>);
+
+impl Administration {
+    pub(crate) fn of(administration: impl McpAdministration) -> Self {
+        Self(Arc::new(Erased(administration)))
+    }
+
+    pub(crate) fn nobody() -> Self {
+        Self(Arc::new(Nobody))
+    }
+}
+
+impl fmt::Debug for Administration {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Administration")
+    }
+}
+
+/// The names of the application's tools that write, as the log's filter offers them, for the holder type the
+/// provider was made for.
+#[derive(Clone, Copy)]
+pub(crate) struct WritingTools(pub(crate) fn() -> Boxed<'static, Vec<&'static str>>);
+
+impl fmt::Debug for WritingTools {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("WritingTools")
+    }
+}
+
+pub(crate) fn writing_tools<U: McpHolder>() -> Boxed<'static, Vec<&'static str>> {
+    Box::pin(async {
+        let tools = laravel::resolve::<crate::Tools<U>>().await?;
+
+        Ok(tools
+            .iter()
+            .filter(|tool| tool.writes())
+            .map(|tool| tool.name())
+            .collect())
+    })
+}
