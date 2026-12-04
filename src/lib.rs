@@ -1,7 +1,7 @@
 //! MCP for Laravel for Rust applications, where every client signs in with a personal token that acts as its user.
 //!
 //! A token never does more than its user: it reaches only the [areas](Area) its owner chose, and among those only
-//! what the user may do there themselves, which the application decides through [`McpUser`]. Each [`Tool`] does
+//! what the user may do there themselves, which the application decides through [`McpHolder`]. Each [`Tool`] does
 //! what a page of the application does, through the same code.
 #![warn(
     missing_docs,
@@ -25,22 +25,23 @@ use laravel::foundation::ServiceProvider;
 use laravel::http::middleware::LimitBody;
 use laravel::prelude::*;
 
-pub use area::{Area, Areas, McpUser};
+pub use area::{Area, Areas, McpHolder, USER};
 pub use audit::{McpAction, Outcome, prune};
 pub use token::{
-    AREA_CLOSED, AREAS_REQUIRED, Expiry, Issued, ListedToken, McpToken, NewToken, issue, revoke_all_of, tokens_of,
+    AREA_CLOSED, AREAS_REQUIRED, Expiry, Issued, ListedToken, McpToken, NewToken, has_tokens, issue, revoke_all_of,
+    tokens_of,
 };
 pub use tool::{ARGUMENTS_UNREADABLE, Called, McpRequest, Tool, Tools, arguments};
 
 /// Registers the package's tables, the application's [areas](Area) and its [tools](Tool) for users of type `U`;
 /// add it in the app's `with_providers`.
-pub struct McpServiceProvider<U: McpUser + 'static> {
+pub struct McpServiceProvider<U: McpHolder + 'static> {
     areas: Areas,
     tools: Tools<U>,
     user: PhantomData<fn() -> U>,
 }
 
-impl<U: McpUser + 'static> McpServiceProvider<U> {
+impl<U: McpHolder + 'static> McpServiceProvider<U> {
     /// The provider for an application whose tokens may be limited to these areas, in the order its pages show
     /// them, and whose clients may use these tools, in the order they are listed.
     #[must_use]
@@ -53,7 +54,7 @@ impl<U: McpUser + 'static> McpServiceProvider<U> {
     }
 }
 
-impl<U: McpUser + 'static> std::fmt::Debug for McpServiceProvider<U> {
+impl<U: McpHolder + 'static> std::fmt::Debug for McpServiceProvider<U> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("McpServiceProvider")
             .field("areas", &self.areas)
@@ -62,7 +63,7 @@ impl<U: McpUser + 'static> std::fmt::Debug for McpServiceProvider<U> {
     }
 }
 
-impl<U: McpUser + 'static> ServiceProvider for McpServiceProvider<U> {
+impl<U: McpHolder + 'static> ServiceProvider for McpServiceProvider<U> {
     fn register(&self, app: &mut Registrar) {
         app.migrations().add(laravel::db::migrations!("database/migrations"));
         app.instance(self.areas.clone());
@@ -76,7 +77,7 @@ impl<U: McpUser + 'static> ServiceProvider for McpServiceProvider<U> {
 /// ```ignore
 /// routing.api(|route| laravel_rust_mcp::routes::<User>(route)).api_prefix("");
 /// ```
-pub fn routes<U: McpUser + 'static>(route: &mut Router) {
+pub fn routes<U: McpHolder + 'static>(route: &mut Router) {
     route
         .post("/mcp", server::serve::<U>)
         .middleware(LimitBody::bytes(256 * 1024));

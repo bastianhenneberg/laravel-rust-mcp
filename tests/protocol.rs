@@ -93,6 +93,34 @@ async fn guessing_tokens_is_slowed_down(app: Application) -> laravel::Result<()>
 }
 
 #[laravel::test(app = common::create)]
+async fn a_token_whose_holder_is_gone_is_turned_away_like_a_guess(app: Application) -> laravel::Result<()> {
+    let ada = User::named("Ada").await?;
+    let token = ada.token(&["notes"], false).await?;
+    let added = call(&app, &token, "notes_add", json!({ "body": "Milk" })).await;
+    assert_eq!(added.pointer("/result/isError"), Some(&json!(false)));
+
+    // Deleted without revoke_all_of, as a careless application might...
+    let id = ada.id;
+    laravel::db::query!("DELETE FROM users WHERE id = {id}")
+        .update()
+        .await?;
+
+    for _ in 0..30 {
+        rpc(&app, &token, "ping", json!({}))
+            .await
+            .assert_unauthorized()
+            .assert_header("www-authenticate", r#"Bearer realm="mcp""#);
+    }
+    rpc(&app, &token, "ping", json!({})).await.assert_status(429);
+
+    // The log still says who it was...
+    let logged = McpAction::query().first_or_fail().await?;
+    assert_eq!((logged.holder_id, logged.holder_name.as_str()), (id, "Ada"));
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
 async fn older_clients_begin_with_initialize_and_newer_ones_discover(app: Application) -> laravel::Result<()> {
     let token = User::named("Ada").await?.token(&["notes"], false).await?;
 
@@ -341,7 +369,7 @@ async fn a_tool_does_its_work_and_every_write_is_logged(app: Application) -> lar
     );
     assert!(
         log.iter()
-            .all(|action| action.user_id == ada.id && action.tool == "notes_add")
+            .all(|action| action.holder_id == ada.id && action.holder_name == "Ada" && action.tool == "notes_add")
     );
     assert_eq!(log[0].token_name, "Laptop");
     assert_eq!(

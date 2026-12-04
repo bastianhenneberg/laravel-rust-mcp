@@ -5,6 +5,7 @@ use laravel::time::Timestamp;
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use crate::area::McpHolder;
 use crate::token::McpToken;
 
 /// A call of a tool that [writes](crate::Tool::writes), refused ones included.
@@ -12,8 +13,12 @@ use crate::token::McpToken;
 pub struct McpAction {
     /// Its key.
     pub id: i64,
-    /// Whose token made the call.
-    pub user_id: i64,
+    /// What kind of holder made the call, such as [`USER`](crate::USER).
+    pub holder_type: String,
+    /// Whose token made the call, among holders of that kind; perhaps gone since.
+    pub holder_id: i64,
+    /// Their name at the time, readable after they are gone.
+    pub holder_name: String,
     /// The token, until it is revoked.
     pub token_id: Option<i64>,
     /// The token's name when it made the call.
@@ -42,9 +47,17 @@ pub enum Outcome {
     Failed,
 }
 
-pub(crate) async fn record(token: &McpToken, tool: &str, arguments: &Value, outcome: Outcome) -> laravel::Result<()> {
+pub(crate) async fn record(
+    holder: &impl McpHolder,
+    token: &McpToken,
+    tool: &str,
+    arguments: &Value,
+    outcome: Outcome,
+) -> laravel::Result<()> {
     create!(McpAction {
-        user_id: token.user_id,
+        holder_type: token.holder_type.clone(),
+        holder_id: token.holder_id,
+        holder_name: holder.holder_name(),
         token_id: Some(token.id),
         token_name: token.name.clone(),
         tool: tool.to_owned(),

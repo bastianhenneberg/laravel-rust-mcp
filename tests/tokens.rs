@@ -4,7 +4,10 @@ use common::{ADMIN, NOTES, User};
 use laravel::model::update;
 use laravel::testing::prelude::*;
 use laravel::validation::InvalidInput;
-use laravel_rust_mcp::{AREA_CLOSED, AREAS_REQUIRED, Areas, Expiry, ListedToken, McpToken, NewToken, issue, tokens_of};
+use laravel_rust_mcp::{
+    AREA_CLOSED, AREAS_REQUIRED, Areas, Expiry, ListedToken, McpToken, NewToken, USER, has_tokens, issue,
+    revoke_all_of, tokens_of,
+};
 
 fn new_token(areas: &[&str]) -> NewToken {
     NewToken {
@@ -27,7 +30,7 @@ async fn a_token_is_found_by_its_id_and_keeps_only_a_hash_of_its_secret(_app: Ap
     assert!(stored.has_secret(secret));
     assert!(!stored.has_secret(&secret.replace(&secret[..1], "#")));
     assert!(!stored.has_secret(""));
-    assert_eq!(stored.user_id, ada.id);
+    assert_eq!((stored.holder_type.as_str(), stored.holder_id), ("user", ada.id));
     assert_eq!(stored.areas.0, ["notes"]);
 
     Ok(())
@@ -123,6 +126,26 @@ async fn tokens_are_listed_newest_first_with_what_they_reach(_app: Application) 
     assert_eq!(listed["expired"], false);
     assert_eq!(listed["revoke"], "/revoke");
     assert!(listed.get("secret_hash").is_none());
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn revoking_all_deletes_only_those_holders_tokens(_app: Application) -> laravel::Result<()> {
+    let ada = User::named("Ada").await?;
+    let bob = User::named("Bob").await?;
+    issue(&ada, new_token(&["notes"])).await?;
+    issue(&ada, new_token(&["notes"])).await?;
+    issue(&bob, new_token(&["notes"])).await?;
+
+    assert_eq!(revoke_all_of(USER, &[]).await?, 0);
+    // Another kind of holder under the same key keeps nothing of Ada's...
+    assert_eq!(revoke_all_of("service", &[ada.id]).await?, 0);
+    assert_eq!(revoke_all_of(USER, &[ada.id]).await?, 2);
+
+    assert!(!has_tokens(&ada).await?);
+    assert!(has_tokens(&bob).await?);
+    assert_eq!(McpToken::query().count().await?, 1);
 
     Ok(())
 }

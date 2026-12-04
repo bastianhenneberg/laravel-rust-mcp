@@ -12,7 +12,7 @@ use rmcp::model::{
 };
 use serde_json::{Map, Value};
 
-use crate::area::{Areas, McpUser};
+use crate::area::{Areas, McpHolder};
 use crate::audit::{self, Outcome};
 use crate::token::McpToken;
 use crate::tool::{McpRequest, Tool, Tools};
@@ -24,7 +24,7 @@ const INITIALIZED: [ProtocolVersion; 2] = [ProtocolVersion::V_2025_11_25, Protoc
 const VERSION_META: &str = "io.modelcontextprotocol/protocolVersion";
 
 /// Answers every MCP request at the route [`routes`](crate::routes) gives it.
-pub(crate) async fn serve<U: McpUser + 'static>(parts: Parts, request: Request) -> laravel::Result<Response> {
+pub(crate) async fn serve<U: McpHolder + 'static>(parts: Parts, request: Request) -> laravel::Result<Response> {
     if !same_origin(&request) {
         return Ok(StatusCode::FORBIDDEN.into_response());
     }
@@ -32,9 +32,9 @@ pub(crate) async fn serve<U: McpUser + 'static>(parts: Parts, request: Request) 
     let Some((token, user)) = authenticate::<U>(&request).await? else {
         return Ok(unauthenticated());
     };
-    let id = user.mcp_user_id();
-    rate_limit::attempt(&format!("mcp:{id}:minute"), Limit::per_minute(120)).await??;
-    rate_limit::attempt(&format!("mcp:{id}:hour"), Limit::per_hour(3_000)).await??;
+    let holder = format!("{}:{}", user.holder_kind(), user.mcp_holder_id());
+    rate_limit::attempt(&format!("mcp:{holder}:minute"), Limit::per_minute(120)).await??;
+    rate_limit::attempt(&format!("mcp:{holder}:hour"), Limit::per_hour(3_000)).await??;
     token.mark_used().await?;
 
     let session = Session {
@@ -47,14 +47,14 @@ pub(crate) async fn serve<U: McpUser + 'static>(parts: Parts, request: Request) 
     Ok(session.user.speaking(session.respond(&request)).await)
 }
 
-struct Session<U: McpUser + 'static> {
+struct Session<U: McpHolder + 'static> {
     user: U,
     tools: Tools<U>,
     areas: Areas,
     request: McpRequest,
 }
 
-impl<U: McpUser + 'static> Session<U> {
+impl<U: McpHolder + 'static> Session<U> {
     async fn respond(&self, request: &Request) -> Response {
         let Ok(message) = serde_json::from_slice::<Value>(request.content().map_or(&[][..], |body| body.as_ref()))
         else {
@@ -172,14 +172,14 @@ impl<U: McpUser + 'static> Session<U> {
         // The action and its entry in the log are written together, or neither is...
         let done = db::transaction(async |_| {
             let value = tool.call(&self.user, arguments.clone(), &self.request).await?;
-            audit::record(self.request.token(), name, &logged, Outcome::Done).await?;
+            audit::record(&self.user, self.request.token(), name, &logged, Outcome::Done).await?;
             Ok(value)
         })
         .await;
         let failed = done.is_err();
         let (result, outcome) = self.answer(done);
         if failed {
-            audit::record(self.request.token(), name, &logged, outcome)
+            audit::record(&self.user, self.request.token(), name, &logged, outcome)
                 .await
                 .map_err(internal)?;
         }
@@ -230,13 +230,14 @@ impl<U: McpUser + 'static> Session<U> {
 }
 
 /// The token the request carries and its user, while both may still use MCP.
-async fn authenticate<U: McpUser>(request: &Request) -> laravel::Result<Option<(McpToken, U)>> {
+async fn authenticate<U: McpHolder>(request: &Request) -> laravel::Result<Option<(McpToken, U)>> {
     let token = match request.bearer_token() {
         Some(plain) => McpToken::presented(plain).await?,
         None => None,
     };
     let user = match &token {
-        Some(token) => U::mcp_user(token.user_id).await?,
+        // A holder deleted without its tokens is no holder, and the token as wrong as a guess...
+        Some(token) => U::mcp_holder(&token.holder_type, token.holder_id).await?,
         None => None,
     };
     if let (Some(token), Some(user)) = (token, user)

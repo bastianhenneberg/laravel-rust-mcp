@@ -12,22 +12,30 @@ application does, through the same code, and every call that changes something i
 
 ## Setting up
 
-Declare the areas a token may be limited to, and tell the package about your users:
+Declare the areas a token may be limited to, and tell the package about your users, who hold the tokens:
 
 ```rust
-use laravel_rust_mcp::{Area, McpUser};
+use laravel_rust_mcp::{Area, McpHolder, USER};
 
 pub const NOTES: Area = Area::new("notes", "Notes");
 // A token reaches this one only when its owner ticks it...
 pub const ADMIN: Area = Area::new("admin", "Administration").opt_in();
 
-impl McpUser for User {
-    async fn mcp_user(id: i64) -> laravel::Result<Option<Self>> {
+impl McpHolder for User {
+    async fn mcp_holder(kind: &str, id: i64) -> laravel::Result<Option<Self>> {
+        if kind != USER {
+            return Ok(None);
+        }
+
         User::query().find(id).await
     }
 
-    fn mcp_user_id(&self) -> i64 {
+    fn mcp_holder_id(&self) -> i64 {
         self.id
+    }
+
+    fn holder_name(&self) -> String {
+        self.name.clone()
     }
 
     // Checked on every request: whatever keeps the user out of the browser keeps their tokens out too.
@@ -40,6 +48,10 @@ impl McpUser for User {
     }
 }
 ```
+
+Tokens and log entries keep the holder's kind and key rather than a foreign key, so the log stays readable after
+an account is gone. Delete an account's tokens with it: call `revoke_all_of(USER, &ids)` wherever accounts are
+deleted.
 
 `speaking`, `translate` and `translate_errors` are optional: they run a request in the user's language and
 translate the package's texts (keys such as `mcp.not_found`) and validation messages.

@@ -65,8 +65,8 @@ impl Areas {
     ///
     /// # Errors
     ///
-    /// When [`McpUser::reaches`] fails, such as when the user's permissions can't be read.
-    pub async fn open_to(&self, user: &impl McpUser) -> laravel::Result<Vec<Area>> {
+    /// When [`McpHolder::reaches`] fails, such as when the user's permissions can't be read.
+    pub async fn open_to(&self, user: &impl McpHolder) -> laravel::Result<Vec<Area>> {
         let mut open = Vec::new();
 
         for area in &self.areas {
@@ -79,13 +79,26 @@ impl Areas {
     }
 }
 
-/// The application's user, as far as MCP needs to know them.
-pub trait McpUser: Authenticatable + Send + Sync {
-    /// The user stored under `id`, `users.id`, such as `User::query().find(id)`.
-    fn mcp_user(id: i64) -> impl Future<Output = laravel::Result<Option<Self>>> + Send;
+/// The kind of holder every application has: its users.
+pub const USER: &str = "user";
 
-    /// The key their tokens are stored under, `users.id`.
-    fn mcp_user_id(&self) -> i64;
+/// Whoever holds tokens, as far as MCP needs to know them: the application's users, and later perhaps service
+/// accounts. Tokens and log entries keep the holder's [kind](McpHolder::holder_kind) and key, not a foreign key, so
+/// they don't go with a holder on their own: call [`revoke_all_of`](crate::revoke_all_of) wherever holders are deleted.
+pub trait McpHolder: Authenticatable + Send + Sync {
+    /// The holder stored as `kind` under `id`, if there still is one, such as `User::query().find(id)` for [`USER`].
+    fn mcp_holder(kind: &str, id: i64) -> impl Future<Output = laravel::Result<Option<Self>>> + Send;
+
+    /// What kind of holder this is, stored with its tokens. [`USER`] unless the application has more than one kind.
+    fn holder_kind(&self) -> &'static str {
+        USER
+    }
+
+    /// Its key among holders of its kind, such as `users.id`.
+    fn mcp_holder_id(&self) -> i64;
+
+    /// What the log calls it, kept with each entry so the entry still says who it was once the holder is gone.
+    fn holder_name(&self) -> String;
 
     /// Whether the user may use MCP at all right now, such as while their account is active and they hold the
     /// application's permission for it. Checked on every request, so a token stops working the moment this no

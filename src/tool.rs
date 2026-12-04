@@ -9,7 +9,7 @@ use laravel::validation::{InvalidInput, Validate};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::area::{Area, McpUser};
+use crate::area::{Area, McpHolder};
 use crate::token::McpToken;
 
 /// What [`Tool::call`] returns: the tool's result as JSON, which the client gets as text and as structured content.
@@ -25,7 +25,7 @@ pub type Called<'a> = Pin<Box<dyn Future<Output = laravel::Result<Value>> + Send
 /// An error from [`call`](Tool::call) becomes the client's answer: a status of `404` reads as "not found", `403` as
 /// a missing permission, [`InvalidInput`] as the messages by field, and anything else as an internal error, which is
 /// reported and not shown.
-pub trait Tool<U: McpUser>: Send + Sync + 'static {
+pub trait Tool<U: McpHolder>: Send + Sync + 'static {
     /// Its name, `area_action`, such as `users_list`.
     fn name(&self) -> &'static str;
 
@@ -81,11 +81,11 @@ impl McpRequest {
 }
 
 /// The tools of an application, in the order clients list them.
-pub struct Tools<U: McpUser> {
+pub struct Tools<U: McpHolder> {
     tools: Vec<Arc<dyn Tool<U>>>,
 }
 
-impl<U: McpUser> Tools<U> {
+impl<U: McpHolder> Tools<U> {
     /// The tools, in this order.
     #[must_use]
     pub fn new(tools: impl IntoIterator<Item = Arc<dyn Tool<U>>>) -> Self {
@@ -99,7 +99,7 @@ impl<U: McpUser> Tools<U> {
     }
 }
 
-impl<U: McpUser> Clone for Tools<U> {
+impl<U: McpHolder> Clone for Tools<U> {
     fn clone(&self) -> Self {
         Self {
             tools: self.tools.clone(),
@@ -107,7 +107,7 @@ impl<U: McpUser> Clone for Tools<U> {
     }
 }
 
-impl<U: McpUser> fmt::Debug for Tools<U> {
+impl<U: McpHolder> fmt::Debug for Tools<U> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_list()
             .entries(self.tools.iter().map(|tool| tool.name()))

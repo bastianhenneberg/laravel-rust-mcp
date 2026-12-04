@@ -7,7 +7,7 @@ use laravel::model::{self, create, model};
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use laravel_rust_mcp::{
-    Area, Called, Expiry, McpRequest, McpServiceProvider, McpUser, NewToken, Tool, arguments, issue,
+    Area, Called, Expiry, McpHolder, McpRequest, McpServiceProvider, NewToken, Tool, USER, arguments, issue,
 };
 use serde_json::Value;
 
@@ -30,13 +30,21 @@ pub struct User {
     pub is_active: bool,
 }
 
-impl McpUser for User {
-    async fn mcp_user(id: i64) -> laravel::Result<Option<Self>> {
+impl McpHolder for User {
+    async fn mcp_holder(kind: &str, id: i64) -> laravel::Result<Option<Self>> {
+        if kind != USER {
+            return Ok(None);
+        }
+
         User::query().find(id).await
     }
 
-    fn mcp_user_id(&self) -> i64 {
+    fn mcp_holder_id(&self) -> i64 {
         self.id
+    }
+
+    fn holder_name(&self) -> String {
+        self.name.clone()
     }
 
     fn may_use_mcp(&self) -> impl Future<Output = laravel::Result<bool>> + Send {

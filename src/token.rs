@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
-use crate::area::{Area, Areas, McpUser};
+use crate::area::{Area, Areas, McpHolder};
 
 /// The error under `areas` when a new token would reach none. Translate it by this text.
 pub const AREAS_REQUIRED: &str = "Choose at least one area.";
@@ -27,8 +27,10 @@ pub const AREA_CLOSED: &str = "You have no access to this area.";
 pub struct McpToken {
     /// Its key, part of the token so that it is found without searching by the secret.
     pub id: i64,
-    /// Whom it acts as.
-    pub user_id: i64,
+    /// What kind of holder it acts as, such as [`USER`](crate::USER).
+    pub holder_type: String,
+    /// Whom it acts as, among holders of that kind.
+    pub holder_id: i64,
     /// What its owner calls it, such as "Claude Code laptop".
     pub name: String,
     #[serde(skip)]
@@ -62,6 +64,12 @@ impl McpToken {
             .find(id)
             .await?
             .filter(|token| token.has_secret(secret) && !token.expires_at.is_some_and(|at| at.is_past())))
+    }
+
+    /// Whether `holder` holds the token.
+    #[must_use]
+    pub fn is_held_by(&self, holder: &impl McpHolder) -> bool {
+        self.holder_type == holder.holder_kind() && self.holder_id == holder.mcp_holder_id()
     }
 
     /// Whether the token reaches `area`.
@@ -153,7 +161,7 @@ pub struct Issued {
 /// # Errors
 ///
 /// [`AREAS_REQUIRED`] or [`AREA_CLOSED`] under `areas`, or when the token can't be stored.
-pub async fn issue(user: &impl McpUser, new: NewToken) -> laravel::Result<Issued> {
+pub async fn issue(user: &impl McpHolder, new: NewToken) -> laravel::Result<Issued> {
     if new.areas.is_empty() {
         invalid!(areas => AREAS_REQUIRED);
     }
@@ -170,7 +178,8 @@ pub async fn issue(user: &impl McpUser, new: NewToken) -> laravel::Result<Issued
 
     let secret = str::random(40);
     let token = create!(McpToken {
-        user_id: user.mcp_user_id(),
+        holder_type: user.holder_kind(),
+        holder_id: user.mcp_holder_id(),
         name: new.name,
         secret_hash: sha256(&secret),
         read_only: new.read_only,
@@ -187,27 +196,51 @@ pub async fn issue(user: &impl McpUser, new: NewToken) -> laravel::Result<Issued
     Ok(Issued { token, plain })
 }
 
-/// `user`'s tokens, newest first.
+/// `holder`'s tokens, newest first.
 ///
 /// # Errors
 ///
 /// When the tokens can't be read.
-pub async fn tokens_of(user: &impl McpUser) -> laravel::Result<Vec<McpToken>> {
+pub async fn tokens_of(holder: &impl McpHolder) -> laravel::Result<Vec<McpToken>> {
     McpToken::query()
-        .filter(McpToken::user_id.eq(user.mcp_user_id()))
+        .filter(McpToken::holder_type.eq(holder.holder_kind()))
+        .filter(McpToken::holder_id.eq(holder.mcp_holder_id()))
         .order_by(McpToken::id.desc())
         .get()
         .await
 }
 
-/// Revokes every token of the user with the key `user_id`, such as when their password changes or their account goes:
-/// whoever held a token held it in their name. Returns how many there were.
+/// Whether `holder` has any token, such as to say that a change ended them.
+///
+/// # Errors
+///
+/// When the tokens can't be read.
+pub async fn has_tokens(holder: &impl McpHolder) -> laravel::Result<bool> {
+    Ok(McpToken::query()
+        .filter(McpToken::holder_type.eq(holder.holder_kind()))
+        .filter(McpToken::holder_id.eq(holder.mcp_holder_id()))
+        .count()
+        .await?
+        > 0)
+}
+
+/// Deletes every token of the holders of `kind` with these keys, such as when their password changes or they are
+/// deleted: whoever held a token held it in their name, and nothing else deletes it with them. Returns how many
+/// there were.
 ///
 /// # Errors
 ///
 /// When the tokens can't be deleted.
-pub async fn revoke_all_of(user_id: i64) -> laravel::Result<u64> {
-    McpToken::query().filter(McpToken::user_id.eq(user_id)).delete().await
+pub async fn revoke_all_of(kind: &str, ids: &[i64]) -> laravel::Result<u64> {
+    if ids.is_empty() {
+        return Ok(0);
+    }
+
+    McpToken::query()
+        .filter(McpToken::holder_type.eq(kind))
+        .filter(McpToken::holder_id.is_in(ids.to_vec()))
+        .delete()
+        .await
 }
 
 /// A token as a page lists it, with the URL that revokes it.
