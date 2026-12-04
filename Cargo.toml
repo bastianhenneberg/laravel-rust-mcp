@@ -23,11 +23,17 @@ ignored-paths = ["database/migrations/*.rs", "tests/migrations/*.rs"]
 
 [dependencies]
 laravel-rust = { version = "0.2.0", default-features = false, features = ["database"] }
+# The official Rust SDK of the Model Context Protocol (Apache-2.0), for its message types only: the server is the
+# framework's route, so none of rmcp's transports or runtime come along.
 rmcp = { version = "3.12", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# RustCrypto's sha2 (MIT/Apache-2.0) and dalek's subtle (BSD-3-Clause): tokens are stored as SHA-256 of
+# the secret and compared in constant time.
 sha2 = "0.11"
 subtle = "2.6"
+# Unicode's general categories (Apache-2.0), to refuse invisible format characters in names a client
+# reports; std has no general category lookup.
 unicode-general-category = "1.1"
 
 [dev-dependencies]
