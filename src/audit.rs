@@ -85,6 +85,9 @@ pub async fn prune(before: Timestamp) -> laravel::Result<u64> {
 /// Words in a field's name that mark it as a secret, compared without regard to case.
 const SECRETS: [&str; 4] = ["password", "secret", "token", "authorization"];
 
+/// The ending of a field's name that marks it as a secret too, as in `api_key`.
+const SECRET_ENDING: &str = "_key";
+
 /// The longest text kept as it is, in characters.
 const LONGEST_TEXT: usize = 200;
 
@@ -102,7 +105,7 @@ pub(crate) fn loggable(schema: &Value, arguments: &Value) -> Value {
         .into_iter()
         .flatten()
         .filter(|(name, _)| declared.is_some_and(|declared| declared.contains_key(*name)))
-        .map(|(name, value)| (name.clone(), shortened(name, value)))
+        .map(|(name, value)| (name.clone(), shortened(value, is_secret(name))))
         .collect();
     let kept = Value::Object(kept);
 
@@ -114,20 +117,24 @@ pub(crate) fn loggable(schema: &Value, arguments: &Value) -> Value {
     kept
 }
 
-fn shortened(name: &str, value: &Value) -> Value {
+fn is_secret(name: &str) -> bool {
     let name = name.to_lowercase();
-    if SECRETS.iter().any(|secret| name.contains(secret)) {
-        return Value::String("[removed]".to_owned());
-    }
 
+    SECRETS.iter().any(|secret| name.contains(secret)) || name.ends_with(SECRET_ENDING)
+}
+
+// Within a secret, only `true`, `false` and `null` stay: a switch such as `password_reset` is never secret itself, and
+// the log should still tell whether it went on or off...
+fn shortened(value: &Value, secret: bool) -> Value {
     match value {
+        Value::String(_) | Value::Number(_) if secret => Value::String("[removed]".to_owned()),
         Value::Object(fields) => Value::Object(
             fields
                 .iter()
-                .map(|(name, value)| (without_nul(name), shortened(name, value)))
+                .map(|(name, value)| (without_nul(name), shortened(value, secret || is_secret(name))))
                 .collect(),
         ),
-        Value::Array(items) => Value::Array(items.iter().map(|item| shortened("", item)).collect()),
+        Value::Array(items) => Value::Array(items.iter().map(|item| shortened(item, secret)).collect()),
         Value::String(text) if text.chars().count() > LONGEST_TEXT => {
             let kept: String = text.chars().take(LONGEST_TEXT).collect();
             let more = text.chars().count() - LONGEST_TEXT;
@@ -164,6 +171,37 @@ mod tests {
         assert_eq!(
             logged.as_object().map(|entry| entry.contains_key("[too large]")),
             Some(true)
+        );
+    }
+
+    #[test]
+    fn secrets_vanish_while_a_switch_named_like_one_stays_readable() {
+        let schema = json!({ "properties": {
+            "password": {}, "API_KEY": {}, "password_reset": {}, "keyboard": {}, "login": {}, "user": {},
+        } });
+
+        let logged = loggable(
+            &schema,
+            &json!({
+                "password": "hunter22",
+                "API_KEY": "sk-123",
+                "password_reset": false,
+                "keyboard": "de",
+                "login": { "token": 123_456, "secret": { "value": "abc", "kept": true }, "name": "Ada" },
+                "user": { "recovery_codes": ["a"], "client_secret": ["one", "two"] },
+            }),
+        );
+
+        assert_eq!(
+            logged,
+            json!({
+                "password": "[removed]",
+                "API_KEY": "[removed]",
+                "password_reset": false,
+                "keyboard": "de",
+                "login": { "token": "[removed]", "secret": { "value": "[removed]", "kept": true }, "name": "Ada" },
+                "user": { "recovery_codes": ["a"], "client_secret": ["[removed]", "[removed]"] },
+            })
         );
     }
 
