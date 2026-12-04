@@ -25,9 +25,11 @@ pub const AREA_CLOSED: &str = "You have no access to this area.";
 /// it by this text.
 pub const TOO_MANY_TOKENS: &str = "There are as many tokens as allowed. Revoke one first.";
 
-/// How many working tokens a holder may have at once, [`TokenLimit::DEFAULT`] unless the application
-/// [sets it](crate::McpServiceProvider::max_tokens_per_holder). Each is a key to the account, so a forgotten heap of
-/// them is a risk nobody looks after; expired tokens open nothing and don't count.
+/// How many working tokens a holder may have at once, [`TokenLimit::DEFAULT`] unless the application [sets
+/// it](crate::McpServiceProvider::max_tokens_per_holder).
+///
+/// Each is a key to the account, so a forgotten heap of them is a risk nobody looks after; expired tokens open nothing
+/// and don't count.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TokenLimit(pub u64);
 
@@ -326,8 +328,9 @@ pub async fn has_tokens(holder: &impl McpHolder) -> laravel::Result<bool> {
 }
 
 /// Deletes every token of the holders of `kind` with these keys, such as when their password changes or they are
-/// deleted: whoever held a token held it in their name, and nothing else deletes it with them. Returns how many
-/// there were.
+/// deleted: whoever held a token held it in their name, and nothing else deletes it with them.
+///
+/// Returns how many there were.
 ///
 /// # Errors
 ///

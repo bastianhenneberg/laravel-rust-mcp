@@ -24,8 +24,10 @@ impl AreaState {
     pub const ALL: [AreaState; 3] = [AreaState::On, AreaState::ReadOnly, AreaState::Off];
 }
 
-/// The switches for MCP in the whole installation, kept in the application's feature store under `mcp`. Tokens stay
-/// whatever is switched: they only rest while MCP or their areas are off, and work again once switched back on.
+/// The switches for MCP in the whole installation, kept in the application's feature store under `mcp`.
+///
+/// Tokens stay whatever is switched: they only rest while MCP or their areas are off, and work again once switched back
+/// on.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 // An area added later, or one dropped since, must not make the stored value unreadable, which would quietly switch
 // everything back on...

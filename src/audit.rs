@@ -86,8 +86,10 @@ pub(crate) async fn record(
 }
 
 /// Logs a change made in the browser to `holder`, such as setting up a service account or issuing it a token, as
-/// `action` with `arguments`, under the name of `by`, who made it. Whoever reads the log then sees what happened to
-/// an account that otherwise only acts through tokens. Keep secrets out of `arguments`.
+/// `action` with `arguments`, under the name of `by`, who made it.
+///
+/// Whoever reads the log then sees what happened to an account that otherwise only acts through tokens. Keep secrets
+/// out of `arguments`.
 ///
 /// # Errors
 ///
@@ -181,8 +183,9 @@ const NOT_SECRET_BEFORE: [&str; 17] = [
     "color",
 ];
 
-/// Names of fields an application keeps out of the MCP log besides the ones every application does, matched as parts
-/// of a field's name without regard to case, as Rails' `filter_parameters`: given to
+/// Names of fields an application keeps out of the MCP log besides the ones every application does.
+///
+/// They match parts of a field's name without regard to case, as Rails' `filter_parameters` does, and are given to
 /// [`McpServiceProvider::secret_fields`](crate::McpServiceProvider::secret_fields).
 #[derive(Clone, Debug, Default)]
 pub struct SecretFields(Vec<String>);

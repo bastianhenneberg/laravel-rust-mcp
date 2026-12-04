@@ -1,5 +1,3 @@
-use std::future::Future;
-
 use laravel::validation::InvalidInput;
 use serde::Serialize;
 
@@ -99,9 +97,10 @@ pub struct OfferedArea {
 /// The kind of holder every application has: its users.
 pub const USER: &str = "user";
 
-/// Whoever holds tokens, as far as MCP needs to know them: the application's users, and later perhaps service
-/// accounts. Tokens and log entries keep the holder's [kind](McpHolder::holder_kind) and key, not a foreign key, so
-/// they don't go with a holder on their own: call [`revoke_all_of`](crate::revoke_all_of) wherever holders are deleted.
+/// Whoever holds tokens, as far as MCP needs to know them: the application's users, and later perhaps service accounts.
+///
+/// Tokens and log entries keep the holder's [kind](McpHolder::holder_kind) and key, not a foreign key, so they don't go
+/// with a holder on their own: call [`revoke_all_of`](crate::revoke_all_of) wherever holders are deleted.
 pub trait McpHolder: Send + Sync + Sized + 'static {
     /// The holder stored as `kind` under `id`, if there still is one, such as `User::query().find(id)` for [`USER`].
     fn mcp_holder(kind: &str, id: i64) -> impl Future<Output = laravel::Result<Option<Self>>> + Send;

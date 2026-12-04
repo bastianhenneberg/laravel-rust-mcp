@@ -1,5 +1,4 @@
 use std::fmt;
-use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
@@ -15,9 +14,10 @@ use crate::token::McpToken;
 /// What [`Tool::call`] returns: the tool's result as JSON, which the client gets as text and as structured content.
 pub type Called<'a> = Pin<Box<dyn Future<Output = laravel::Result<Value>> + Send + 'a>>;
 
-/// Something an MCP client may do as its user, such as listing users. Each tool belongs to an [`Area`]; a token sees
-/// it only while it reaches that area, its user may use it, and, for a tool that [writes](Tool::writes), the token
-/// may write.
+/// Something an MCP client may do as its user, such as listing users.
+///
+/// Each tool belongs to an [`Area`]; a token sees it only while it reaches that area, its user may use it, and, for a
+/// tool that [writes](Tool::writes), the token may write.
 ///
 /// A tool does what the matching page does, through the same code: it checks the same policy as the handler
 /// **before** it reads its [`arguments`], so that errors don't tell a stranger that a hidden record exists.
@@ -45,9 +45,10 @@ pub trait Tool<U: McpHolder>: Send + Sync + 'static {
     fn call<'a>(&'a self, user: &'a U, arguments: Value, request: &'a McpRequest) -> Called<'a>;
 }
 
-/// The HTTP request an MCP call came in, and the token it carries. A tool takes from it what a handler would take
-/// as an extractor, such as the password broker to send a link, and asks the token what it may do beyond its own
-/// area, such as an opt-in area the tool's checks depend on.
+/// The HTTP request an MCP call came in, and the token it carries.
+///
+/// A tool takes from it what a handler would take as an extractor, such as the password broker to send a link, and asks
+/// the token what it may do beyond its own area, such as an opt-in area the tool's checks depend on.
 #[derive(Debug)]
 pub struct McpRequest {
     parts: Parts,
@@ -133,6 +134,10 @@ pub async fn arguments<T: DeserializeOwned + Validate + Sync>(arguments: Value) 
     } else {
         arguments
     };
+    #[expect(
+        clippy::map_err_ignore,
+        reason = "serde's message names Rust types; the client gets one sentence in the words of the tool's schema"
+    )]
     let input: T =
         serde_json::from_value(arguments).map_err(|_| InvalidInput::new().with("arguments", ARGUMENTS_UNREADABLE))?;
     input.validate().await?;

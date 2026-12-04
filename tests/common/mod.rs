@@ -6,9 +6,7 @@ use laravel::hash::PasswordHash;
 use laravel::model::{self, create, model};
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
-use laravel_rust_mcp::{
-    Area, Called, Expiry, McpHolder, McpRequest, McpServiceProvider, NewToken, Tool, USER, arguments, issue,
-};
+use laravel_rust_mcp::{Area, Called, Expiry, McpHolder, McpRequest, McpServiceProvider, NewToken, Tool, USER, issue};
 use serde_json::Value;
 
 laravel::db::migrations!(fn migrations = "tests/migrations");
@@ -162,9 +160,9 @@ impl Tool<User> for AddNote {
         })
     }
 
-    fn call<'a>(&'a self, user: &'a User, input: Value, _: &'a McpRequest) -> Called<'a> {
+    fn call<'a>(&'a self, user: &'a User, arguments: Value, _: &'a McpRequest) -> Called<'a> {
         Box::pin(async move {
-            let new: NewNote = arguments(input).await?;
+            let new: NewNote = laravel_rust_mcp::arguments(arguments).await?;
             let _ = new.new_password;
             let note = create!(Note {
                 user_id: user.id,
