@@ -117,7 +117,7 @@ when its name contains `passw`, `passphrase`, `secret`, `token`, `crypt`, `crede
 while `true`, `false` and `null` stay, so a switch such as `password_reset` still shows. An application keeps more
 fields out with `McpServiceProvider::new(..).secret_fields(["iban", "card"])`, matched as parts of a name like Rails
 does. Long texts are shortened and anything above 4 KB is replaced by its size. Call `prune(before)` from a scheduled
-task to delete old entries.
+task to delete the entries made before `before`; one made exactly then stays.
 
 A change a person makes in the browser to a holder who works only through tokens belongs in the same log, so that it
 tells the whole story of that holder: `record_from_browser(&me, &holder, "service_accounts_update", arguments)`
@@ -128,7 +128,9 @@ writes an entry with the source `Web`, no token, and `me` under `by` in its argu
 `issue(&user, NewToken { .. })` makes a token and returns it once in plain text as `cm_<id>_<secret>`. Prove
 first that whoever asks is the user, such as with their password. A holder has at most 20 working tokens at once,
 expired ones not counted: the next is refused with `TOO_MANY_TOKENS` under `name`. Change the number with
-`McpServiceProvider::new(..).max_tokens_per_holder(n)`. `tokens_of(&user)` lists a user's tokens, and
+`McpServiceProvider::new(..).max_tokens_per_holder(n)`. The limit is soft: counting and creating take no lock, so
+two requests at the same moment may end one over it, which is harmless, since it is there to stop tokens piling up
+without end, not to count them exactly. `tokens_of(&user)` lists a user's tokens, and
 `ListedToken` is a token as a page shows it, with the URL that revokes it.
 
 ## Components
