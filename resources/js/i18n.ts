@@ -64,7 +64,7 @@ const en = {
     'mcp.actions.outcomes.denied': 'Refused',
     'mcp.actions.outcomes.failed': 'Failed',
     'mcp.actions.via_browser': 'In the browser',
-    'mcp.actions.via_browser_by': 'In the browser, by :name',
+    'mcp.actions.via_browser_by': 'In the browser (:name)',
 } as const;
 
 /** A text of the package, such as `mcp.tokens.title`. */
@@ -130,7 +130,7 @@ const de: Record<MessageKey, string> = {
     'mcp.actions.outcomes.denied': 'Abgelehnt',
     'mcp.actions.outcomes.failed': 'Fehlgeschlagen',
     'mcp.actions.via_browser': 'Im Browser',
-    'mcp.actions.via_browser_by': 'Im Browser, von :name',
+    'mcp.actions.via_browser_by': 'Im Browser (:name)',
 };
 
 export const messages: Record<string, Record<MessageKey, string>> = { en, de };
