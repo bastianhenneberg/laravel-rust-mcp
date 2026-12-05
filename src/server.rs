@@ -69,7 +69,7 @@ pub(crate) async fn serve<U: McpHolder + 'static>(
         Ok(Ok(authenticated)) => authenticated,
         Ok(Err(rejection)) => return Err(rejection.into_error()),
         Err(error) => match error.downcast_ref::<TooManyAttempts>() {
-            Some(limited) => return Ok(throttled(limited, &id, |notice| notice.english().to_owned())),
+            Some(limited) => return Ok(throttled(limited, &id, Notice::english)),
             None => return Err(error),
         },
     };
@@ -497,13 +497,8 @@ fn seconds_to_wait(limited: &TooManyAttempts) -> u64 {
 }
 
 /// What a client reads when it has to wait, in the holder's language.
-/// How long to wait, a sentence for each number the languages say differently, as the translations have no plurals.
 fn waiting(seconds: Option<u64>, translate: impl Fn(Notice) -> String) -> String {
-    match seconds {
-        Some(1) => translate(Notice::TryAgainInASecond),
-        Some(seconds) => translate(Notice::TryAgainIn).replace(":seconds", &seconds.to_string()),
-        None => translate(Notice::TooManyAttempts),
-    }
+    translate(seconds.map_or(Notice::TooManyAttempts, |seconds| Notice::TryAgainIn { seconds }))
 }
 
 fn invalid_request() -> ErrorData {
@@ -576,11 +571,13 @@ mod tests {
 
     #[test]
     fn one_second_to_wait_is_one_second_not_one_seconds() {
-        let english = |notice: Notice| notice.english().to_owned();
+        let english = |notice: Notice| notice.english();
 
         assert_eq!(waiting(Some(1), english), "Too many attempts. Try again in 1 second.");
         assert_eq!(waiting(Some(2), english), "Too many attempts. Try again in 2 seconds.");
         assert_eq!(waiting(None, english), "Too many attempts. Try again in a moment.");
+        assert_eq!(Notice::TryAgainIn { seconds: 2 }.count(), Some(2));
+        assert_eq!(Notice::TooManyAttempts.count(), None);
     }
 
     #[test]

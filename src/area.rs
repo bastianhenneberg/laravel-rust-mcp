@@ -207,9 +207,10 @@ pub trait McpHolder: HasApiTokens {
         work
     }
 
-    /// What the package tells a client, in the holder's language. Without translations, the English.
+    /// What the package tells a client, in the holder's language, a plural message by its
+    /// [`count`](Notice::count). Without translations, the English.
     fn translate(&self, notice: Notice) -> String {
-        notice.english().to_owned()
+        notice.english()
     }
 
     /// Validation messages in the holder's language. Without translations, as they are.

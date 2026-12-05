@@ -11,22 +11,23 @@ pub enum Notice {
     Forbidden,
     /// Too many attempts, and how long to wait isn't known.
     TooManyAttempts,
-    /// Too many attempts, and one second to wait.
-    TryAgainInASecond,
-    /// Too many attempts, with `:seconds` to wait, always more than one, which the package fills in after translating.
-    TryAgainIn,
+    /// Too many attempts, and how long to wait: a plural message, to translate with its [`count`](Self::count) as
+    /// `:count`.
+    TryAgainIn {
+        /// The seconds to wait, at least one.
+        seconds: u64,
+    },
     /// Anything else went wrong, which is reported and not shown.
     Failed,
 }
 
 impl Notice {
-    /// Every notice, for an application that checks it translates them all.
+    /// One notice of each key, for an application that checks it translates them all.
     pub const ALL: &'static [Notice] = &[
         Notice::NotFound,
         Notice::Forbidden,
         Notice::TooManyAttempts,
-        Notice::TryAgainInASecond,
-        Notice::TryAgainIn,
+        Notice::TryAgainIn { seconds: 1 },
         Notice::Failed,
     ];
 
@@ -37,22 +38,30 @@ impl Notice {
             Notice::NotFound => "mcp-access.not_found",
             Notice::Forbidden => "mcp-access.forbidden",
             Notice::TooManyAttempts => "mcp-access.too_many_attempts",
-            Notice::TryAgainInASecond => "mcp-access.try_again_in_a_second",
-            Notice::TryAgainIn => "mcp-access.try_again_in",
+            Notice::TryAgainIn { .. } => "mcp-access.try_again_in",
             Notice::Failed => "mcp-access.failed",
+        }
+    }
+
+    /// The number a plural message is chosen by, such as the seconds to wait; none for the others.
+    #[must_use]
+    pub const fn count(self) -> Option<u64> {
+        match self {
+            Notice::TryAgainIn { seconds } => Some(seconds),
+            _ => None,
         }
     }
 
     /// Its English.
     #[must_use]
-    pub const fn english(self) -> &'static str {
+    pub fn english(self) -> String {
         match self {
-            Notice::NotFound => "Not found.",
-            Notice::Forbidden => "You may not do that.",
-            Notice::TooManyAttempts => "Too many attempts. Try again in a moment.",
-            Notice::TryAgainInASecond => "Too many attempts. Try again in 1 second.",
-            Notice::TryAgainIn => "Too many attempts. Try again in :seconds seconds.",
-            Notice::Failed => "Something went wrong.",
+            Notice::NotFound => "Not found.".to_owned(),
+            Notice::Forbidden => "You may not do that.".to_owned(),
+            Notice::TooManyAttempts => "Too many attempts. Try again in a moment.".to_owned(),
+            Notice::TryAgainIn { seconds: 1 } => "Too many attempts. Try again in 1 second.".to_owned(),
+            Notice::TryAgainIn { seconds } => format!("Too many attempts. Try again in {seconds} seconds."),
+            Notice::Failed => "Something went wrong.".to_owned(),
         }
     }
 
