@@ -18,6 +18,7 @@ const token: McpToken = {
     last_used_at: null,
     last_client: null,
     connected: false,
+    every_area: false,
     created_at: '2026-12-01T10:00:00Z',
     revoke: '/admin/mcp/tokens/1',
     holder: { name: 'Ada', href: '/users/2', kind: null },

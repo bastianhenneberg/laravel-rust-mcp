@@ -217,6 +217,25 @@ async fn tokens_are_listed_all_at_once_in_their_order_each_with_its_client(_app:
 }
 
 #[laravel::test(app = common::create)]
+async fn a_token_given_every_ability_is_listed_as_reaching_every_area(_app: Application) -> laravel::Result<()> {
+    let ada = User::named("Ada").await?;
+    let everything = ada.create_token("Console").every_ability().await?.token;
+
+    let listed = serde_json::to_value(ListedToken::new::<Area>(everything, "/revoke".to_owned()).await?)?;
+
+    assert_eq!(
+        (
+            listed["every_area"].clone(),
+            listed["areas"].clone(),
+            listed["access"].clone()
+        ),
+        (json!(true), json!([]), json!("read_write"))
+    );
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
 async fn tokens_are_listed_with_what_they_reach_and_how_far(_app: Application) -> laravel::Result<()> {
     let ada = User::named("Ada").await?;
     let issued = issue(&ada, new_token(&[Area::Notes], Access::Read)).await?;
@@ -224,6 +243,7 @@ async fn tokens_are_listed_with_what_they_reach_and_how_far(_app: Application) -
 
     let listed = serde_json::to_value(ListedToken::new::<Area>(token.clone(), "/revoke".to_owned()).await?)?;
     assert_eq!(listed["areas"], json!([{ "name": "notes", "label": "Notes" }]));
+    assert_eq!(listed["every_area"], false);
     assert_eq!(listed["access"], "read");
     assert_eq!(listed["expired"], false);
     assert_eq!(listed["revoke"], "/revoke");

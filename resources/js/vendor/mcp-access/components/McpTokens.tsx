@@ -38,6 +38,8 @@ export interface McpToken {
     id: number;
     name: string;
     areas: Pick<Area, 'name' | 'label'>[];
+    /** Given every ability, so every area its account may reach, also one added later. */
+    every_area: boolean;
     access: Access;
     created_at: string;
     last_used_at: string | null;
@@ -215,6 +217,7 @@ export function McpTokenList({
             showFrom: 'md',
             cell: (token) => (
                 <div className="flex flex-wrap gap-1.5">
+                    {token.every_area && <Badge variant="outline">{t('mcp-access.tokens.every_area')}</Badge>}
                     {token.areas.map((area) => (
                         <Badge key={area.name} variant="outline">
                             {label(area.label)}

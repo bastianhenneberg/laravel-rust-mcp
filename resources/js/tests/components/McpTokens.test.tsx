@@ -25,6 +25,7 @@ const token = {
     id: 7,
     last_client: null,
     connected: false,
+    every_area: false,
 };
 
 const mcp: McpSection = {
@@ -67,6 +68,13 @@ describe.each(['de', 'en'])('MCP tokens (%s)', (locale) => {
 
         render(<McpTokenList tokens={[]} />, { wrapper: Ui });
         expect(screen.getByText(t('empty'))).toBeTruthy();
+    });
+
+    it('says that a token given every ability reaches all areas', () => {
+        renderSection({ ...mcp, tokens: [{ ...token, areas: [], every_area: true }] });
+
+        const row = screen.getByText(token.name).closest('tr') as HTMLElement;
+        expect(within(row).getByText(t('every_area'))).toBeTruthy();
     });
 
     it('leaves out the revoking column where no token can be revoked', () => {

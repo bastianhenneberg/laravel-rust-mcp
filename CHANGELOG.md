@@ -10,6 +10,11 @@ All notable changes to this project are documented here. The format follows
 
 - `ListedToken::all::<A>(tokens, revoke)` lists many tokens and reads the clients that last used them in one query, where `ListedToken::new` reads one per token; `revoke` gives each token's URL.
 - `last_clients_of(&tokens)`: the names of the clients that last used `tokens`, by token id, in one query, for a list of the application's own, such as a tool's.
+- `ListedToken` has `every_area`, true for a token given every ability (`*`); the token lists show it as "All" (`mcp-access.tokens.every_area`, de "Alle").
+
+### Fixed
+
+- A token given every ability, such as one issued on the console with `api-tokens:issue`, showed an empty "Areas" column although it reaches every area its holder may.
 
 ## 0.2.0 – 2026-12-05
 
