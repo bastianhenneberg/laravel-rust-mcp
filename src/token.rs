@@ -1,6 +1,6 @@
 use std::fmt::{self, Write};
 
-use laravel::db::{self, Json, col};
+use laravel::db::{self, Json};
 use laravel::model::{create, model};
 use laravel::prelude::*;
 use laravel::str;
@@ -324,17 +324,18 @@ pub async fn issue(user: &impl McpHolder, new: NewToken) -> laravel::Result<Issu
         // Requests issuing at once wait here for each other, so each counts what the others made. Every token of the
         // holder is locked, in one order so that two requests never wait for each other. A holder without any token
         // has nothing to lock yet, so the limit holds from their first token on...
-        db::table("mcp_tokens")
-            .filter(col("holder_type").eq(user.holder_kind()))
-            .filter(col("holder_id").eq(user.mcp_holder_id()))
-            .order_by(col("id").asc())
+        let held = || {
+            McpToken::query()
+                .filter(McpToken::holder_type.eq(user.holder_kind()))
+                .filter(McpToken::holder_id.eq(user.mcp_holder_id()))
+        };
+        held()
+            .order_by(McpToken::id)
             .lock_for_update()
-            .pluck::<i64>("id")
+            .pluck(McpToken::id)
             .await?;
         let now = laravel::now().timestamp();
-        let working = McpToken::query()
-            .filter(McpToken::holder_type.eq(user.holder_kind()))
-            .filter(McpToken::holder_id.eq(user.mcp_holder_id()))
+        let working = held()
             .filter(McpToken::expires_at.is_null() | McpToken::expires_at.gt(now))
             .count()
             .await?;

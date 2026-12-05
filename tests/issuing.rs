@@ -33,10 +33,15 @@ async fn issuing_counts_under_a_lock_on_the_holders_tokens(_app: Application) ->
     };
     assert_eq!((begin.as_str(), commit.as_str()), ("begin", "commit"));
     assert!(
-        lock.starts_with(r#"select "id" from "mcp_tokens" where "holder_type" = $1 and "holder_id" = $2"#),
+        lock.starts_with(
+            r#"select "mcp_tokens"."id" from "mcp_tokens" where "mcp_tokens"."holder_type" = $1 and "mcp_tokens"."holder_id" = $2"#
+        ),
         "{lock}"
     );
-    assert!(lock.ends_with(r#" order by "id" asc for update"#), "{lock}");
+    assert!(
+        lock.ends_with(r#" order by "mcp_tokens"."id" asc for update"#),
+        "{lock}"
+    );
     assert!(
         count.starts_with(r#"select count(*) as "aggregate" from "mcp_tokens" where"#),
         "{count}"
