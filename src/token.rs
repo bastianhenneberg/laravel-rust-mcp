@@ -287,7 +287,7 @@ struct TokenName {
     #[validate(
         required,
         max_length(255),
-        not_regex(r"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\x{115F}\x{1160}\x{3164}\x{FFA0}\x{2800}&&[^\x{200C}\x{200D}]]")
+        not_regex(r"[\p{Default_Ignorable_Code_Point}\p{Cc}\p{Cf}\p{Zl}\p{Zp}\x{2800}&&[^\x{200C}\x{200D}]]")
             .message("The name can't contain control or invisible characters.")
     )]
     name: String,

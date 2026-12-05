@@ -39,6 +39,7 @@ pub use audit::{McpAction, Outcome, SecretFields, Source, prune, record_from_bro
 pub use menu::{MenuItem, menu};
 pub use oversight::actions::ListedAction;
 pub use oversight::{Asking, Described, Holder, HolderIds, McpAdministration, OwnTokens, Revoked, Visible};
+pub use server::LookupLimit;
 pub use settings::{AreaState, McpSettings};
 pub use switch::endpoint;
 pub use token::{
@@ -71,6 +72,7 @@ pub struct McpAccessServiceProvider<U: McpHolder + 'static> {
     tools: Tools<U>,
     secrets: SecretFields,
     token_limit: TokenLimit,
+    lookup_limit: LookupLimit,
     administration: oversight::Administration,
     user: PhantomData<fn() -> U>,
 }
@@ -85,6 +87,7 @@ impl<U: McpHolder + 'static> McpAccessServiceProvider<U> {
             tools: Tools::new(tools),
             secrets: SecretFields::default(),
             token_limit: TokenLimit::DEFAULT,
+            lookup_limit: LookupLimit::DEFAULT,
             administration: oversight::Administration::nobody(),
             user: PhantomData,
         }
@@ -106,6 +109,14 @@ impl<U: McpHolder + 'static> McpAccessServiceProvider<U> {
         self
     }
 
+    /// Looks up at most `count` tokens from one address at once instead of [`LookupLimit::DEFAULT`]: more at the same
+    /// moment get `429`, working ones too.
+    #[must_use]
+    pub fn max_lookups_at_once(mut self, count: u32) -> Self {
+        self.lookup_limit = LookupLimit(count);
+        self
+    }
+
     /// Answers through `administration` whose tokens and log entries the people behind
     /// [`admin_routes`] may see, and whose tokens they may revoke. Without it, they see none.
     #[must_use]
@@ -122,6 +133,7 @@ impl<U: McpHolder + 'static> std::fmt::Debug for McpAccessServiceProvider<U> {
             .field("tools", &self.tools)
             .field("secrets", &self.secrets)
             .field("token_limit", &self.token_limit)
+            .field("lookup_limit", &self.lookup_limit)
             .field("administration", &self.administration)
             .finish()
     }
@@ -136,6 +148,7 @@ impl<U: McpHolder + 'static> ServiceProvider for McpAccessServiceProvider<U> {
         app.instance(self.tools.clone());
         app.instance(self.secrets.clone());
         app.instance(self.token_limit);
+        app.instance(self.lookup_limit);
         app.instance(self.administration.clone());
         app.instance(oversight::WritingTools(oversight::writing_tools::<U>));
     }

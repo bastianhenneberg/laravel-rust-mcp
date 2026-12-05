@@ -91,6 +91,11 @@ async fn a_name_is_trimmed_and_holds_nothing_invisible(_app: Application) -> lar
         ("\u{3164}", NAME_INVISIBLE),
         ("\u{FFA0}", NAME_INVISIBLE),
         ("\u{2800}", NAME_INVISIBLE),
+        ("\u{034F}", NAME_INVISIBLE),
+        ("Ada\u{034F}", NAME_INVISIBLE),
+        ("\u{FE0F}", NAME_INVISIBLE),
+        ("\u{00AD}", NAME_INVISIBLE),
+        ("\u{FFF9}", NAME_INVISIBLE),
     ] {
         let refused = issue(&ada, named(name)).await.unwrap_err();
         assert_eq!(
@@ -102,7 +107,11 @@ async fn a_name_is_trimmed_and_holds_nothing_invisible(_app: Application) -> lar
     assert!(tokens_of(&ada).await?.is_empty());
 
     // Joiners belong to emoji and to scripts such as Persian...
-    for (name, stored) in [("  Laptop ", "Laptop"), ("Family 👩\u{200D}👧", "Family 👩\u{200D}👧")] {
+    for (name, stored) in [
+        ("  Laptop ", "Laptop"),
+        ("Family 👩\u{200D}👧", "Family 👩\u{200D}👧"),
+        ("👩\u{200D}💻 laptop", "👩\u{200D}💻 laptop"),
+    ] {
         assert_eq!(issue(&ada, named(name)).await?.token.name, stored);
     }
 

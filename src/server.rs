@@ -7,10 +7,12 @@ use laravel::axum::body::Body;
 use laravel::axum::http::HeaderMap;
 use laravel::axum::http::header::AUTHORIZATION;
 use laravel::axum::http::request::Parts;
+use laravel::context::Context;
 use laravel::db;
 use laravel::feature;
 use laravel::prelude::*;
-use laravel::rate_limit::{self, Limit};
+use laravel::rate_limit::{self, Limit, TooManyAttempts};
+use laravel::task;
 use laravel::validation::InvalidInput;
 use laravel_cache::rate_limit::Bucket;
 use rmcp::model::{
@@ -284,31 +286,100 @@ fn client<'a>(request: &'a Request, message: Option<&'a Value>) -> Client<'a> {
 ///
 /// # Errors
 ///
-/// `429` with `Retry-After` after too many failed attempts from the request's address, or when the token or its holder
-/// can't be read.
+/// `429` with `Retry-After` after too many failed attempts from the request's address, or while as many of its tokens
+/// as the [`LookupLimit`] are looked up; or when the token or its holder can't be read.
 async fn authenticate<U: McpHolder>(request: &Request) -> laravel::Result<Option<(McpToken, U)>> {
     let Some(plain) = sole_bearer_token(request) else {
         return Ok(None);
     };
 
-    // Every token takes its place in the limit before it is looked up, and a working one gives it back: only failures
-    // stay counted, per address. Over the limit nothing is looked up, also for guesses that arrive at once...
-    let attempts = Bucket::new(
-        &format!("mcp-auth:{}", request.ip()),
-        Limit::per_minute(FAILED_ATTEMPTS),
-    );
-    let (_, attempt) = attempts.attempt().await??;
+    // Failures count on their own, so over their limit nothing is looked up. A place among the lookups running at once
+    // keeps guesses that arrive together from all being looked up before the first one fails...
+    let address = request.ip();
+    let failures = format!("mcp-auth:{address}");
+    let failure_limit = Limit::per_minute(FAILED_ATTEMPTS);
+    rate_limit::check(&failures, failure_limit).await??;
+    let place = LookupPlace::take(&format!("mcp-auth-lookups:{address}")).await??;
 
+    let found = working::<U>(plain).await?;
+    if found.is_some() {
+        place.give_back().await?;
+    } else {
+        place.keep();
+        // Counted only within the limit, so that an address waits a minute at most...
+        drop(rate_limit::attempt(&failures, failure_limit).await?);
+    }
+
+    Ok(found)
+}
+
+async fn working<U: McpHolder>(plain: &str) -> laravel::Result<Option<(McpToken, U)>> {
     if let Some(token) = McpToken::presented(plain).await?
         // A holder deleted without its tokens is no holder, and the token as wrong as a guess...
         && let Some(user) = U::mcp_holder(&token.holder_type, token.holder_id).await?
         && user.may_use_mcp().await?
     {
-        attempt.give_back().await?;
         return Ok(Some((token, user)));
     }
 
     Ok(None)
+}
+
+/// How many tokens from one address are looked up at once, [`LookupLimit::DEFAULT`] unless the application [sets
+/// it](crate::McpAccessServiceProvider::max_lookups_at_once).
+///
+/// Guesses that arrive together are looked up only up to it before the first of them fails, and the limit on failed
+/// tokens stops the rest. Clients that send in parallel from behind one address, such as agents behind a NAT, stay
+/// below it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LookupLimit(pub u32);
+
+impl LookupLimit {
+    /// A hundred: lookups by primary key, cheap enough, and more than a client sends at once.
+    pub const DEFAULT: Self = Self(100);
+}
+
+impl Default for LookupLimit {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+/// A place among the lookups an address runs at once, given back when the lookup ends, also when the request is
+/// dropped halfway, such as when its client goes away.
+struct LookupPlace(Option<Bucket>);
+
+impl LookupPlace {
+    async fn take(key: &str) -> laravel::Result<Result<Self, TooManyAttempts>> {
+        let LookupLimit(limit) = *laravel::resolve::<LookupLimit>().await?;
+        Ok(Bucket::new(key, Limit::per_minute(limit))
+            .attempt()
+            .await?
+            .map(|(_, place)| Self(Some(place))))
+    }
+
+    fn keep(mut self) {
+        self.0 = None;
+    }
+
+    async fn give_back(mut self) -> laravel::Result<()> {
+        match self.0.take() {
+            Some(place) => place.give_back().await,
+            None => Ok(()),
+        }
+    }
+}
+
+impl Drop for LookupPlace {
+    // Outside the application, as in a task it doesn't know, the limit hands the place out again in time on its own...
+    fn drop(&mut self) {
+        if let Some(place) = self.0.take()
+            && Context::current().is_some()
+            && let Err(error) = task::background(async move { place.give_back().await })
+        {
+            tracing::warn!(%error, "A dropped MCP request's place among the lookups comes back only in time.");
+        }
+    }
 }
 
 /// The bearer token of the request's only `Authorization` header: two leave open which one a proxy in between read.

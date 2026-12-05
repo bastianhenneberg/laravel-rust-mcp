@@ -1,20 +1,32 @@
-//! Guesses sent at once, counted by the queries they cost. Its own binary, as `db::listen` hears every query.
+//! Tokens sent at once, counted by the queries they cost. Its own binary, as `db::listen` hears every query.
 
 mod common;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use common::User;
+use common::{Overseers, User};
 use laravel::task;
 use laravel::testing::prelude::*;
 
-#[laravel::test(app = common::create)]
-async fn guesses_sent_at_once_are_looked_up_only_up_to_the_limit(app: Application) -> laravel::Result<()> {
-    app.freeze_time();
-    let ada = User::named("Ada").await?;
-    let token = ada.token(&["notes"], false).await?;
-    let id = token.split('_').nth(1).unwrap().to_owned();
+async fn ping(app: &Application, plain: &str) -> u16 {
+    let meta = json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": {},
+    });
+    app.post("/mcp")
+        .with_ip([203, 0, 113, 7])
+        .header("authorization", format!("Bearer {plain}"))
+        .header("mcp-protocol-version", "2026-07-28")
+        .header("mcp-method", "ping")
+        .json(json!({ "jsonrpc": "2.0", "id": 1, "method": "ping", "params": { "_meta": meta } }))
+        .await
+        .status()
+        .as_u16()
+}
+
+/// Counts the lookups of tokens from here on.
+fn count_lookups() -> Arc<AtomicUsize> {
     let lookups = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&lookups);
     laravel::db::listen(move |query| {
@@ -23,34 +35,79 @@ async fn guesses_sent_at_once_are_looked_up_only_up_to_the_limit(app: Applicatio
         }
     });
 
-    let mut sent: Vec<String> = (0..199).map(|n| format!("cm_{id}_wrong{n}")).collect();
-    sent.push(token.clone());
-    let statuses: Vec<(bool, u16)> = task::map(sent, 200, async |plain: String| {
-        let meta = json!({
-            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-            "io.modelcontextprotocol/clientCapabilities": {},
-        });
-        let response = app
-            .post("/mcp")
-            .header("authorization", format!("Bearer {plain}"))
-            .header("mcp-protocol-version", "2026-07-28")
-            .header("mcp-method", "ping")
-            .json(json!({ "jsonrpc": "2.0", "id": 1, "method": "ping", "params": { "_meta": meta } }))
-            .await;
-        Ok::<_, laravel::Error>((plain == token, response.status().as_u16()))
+    lookups
+}
+
+#[laravel::test(app = common::create)]
+async fn guesses_sent_at_once_are_looked_up_only_as_many_at_once_as_allowed(app: Application) -> laravel::Result<()> {
+    app.freeze_time();
+    let token = User::named("Ada").await?.token(&["notes"], false).await?;
+    let id = token.split('_').nth(1).unwrap().to_owned();
+    let lookups = count_lookups();
+    let guesses = |count: usize| (0..count).map(|n| format!("cm_{id}_wrong{n}")).collect::<Vec<_>>();
+
+    // A guess keeps its place among the lookups, so no more than 100 are looked up, and those over it get 429...
+    let statuses = task::map(guesses(200), 200, async |plain: String| {
+        Ok::<_, laravel::Error>(ping(&app, &plain).await)
     })
     .await?;
+    let looked_up = lookups.load(Ordering::SeqCst);
+    assert!((30..=100).contains(&looked_up), "{looked_up}");
+    assert_eq!(statuses.iter().filter(|status| **status == 401).count(), looked_up);
+    assert_eq!(
+        statuses.iter().filter(|status| **status == 429).count(),
+        200 - looked_up
+    );
 
-    // Each token takes its place before it is looked up, so no more than the limit cost a query. Which ones get a place
-    // is up to the order in which they reach it: the working token may be among them and give its place back, which a
-    // guess still waiting may take, or it waits like a guess...
-    let count = |wanted: (bool, u16)| statuses.iter().filter(|&&sent| sent == wanted).count();
-    let failed = count((false, 401));
-    let real_got_in = count((true, 200));
-    assert_eq!(count((true, 429)) + real_got_in, 1, "{statuses:?}");
-    assert!(failed + real_got_in >= 30 && failed <= 30, "{statuses:?}");
-    assert_eq!(count((false, 429)), 199 - failed, "{statuses:?}");
-    assert_eq!(lookups.load(Ordering::SeqCst), failed + real_got_in);
+    // ...and once 30 have failed, nothing more is looked up, not even a working token...
+    let statuses = task::map(guesses(50), 50, async |plain: String| {
+        Ok::<_, laravel::Error>(ping(&app, &plain).await)
+    })
+    .await?;
+    assert!(statuses.iter().all(|status| *status == 429));
+    assert_eq!(ping(&app, &token).await, 429);
+    assert_eq!(lookups.load(Ordering::SeqCst), looked_up);
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn working_tokens_sent_at_once_from_one_address_all_get_in(app: Application) -> laravel::Result<()> {
+    let mut tokens = Vec::new();
+    for n in 0..9 {
+        let user = User::named(&format!("User {n}")).await?;
+        for _ in 0..3 {
+            tokens.push(user.token(&["notes"], false).await?);
+        }
+    }
+    let sent: Vec<String> = (0..100).map(|n| tokens[n % tokens.len()].clone()).collect();
+
+    let statuses = task::map(sent, 100, async |plain: String| {
+        Ok::<_, laravel::Error>(ping(&app, &plain).await)
+    })
+    .await?;
+    assert!(statuses.iter().all(|status| *status == 200), "{statuses:?}");
+
+    Ok(())
+}
+
+fn one_lookup_at_once() -> Application {
+    common::configure_with(|provider| provider.administered_by(Overseers).max_lookups_at_once(1)).create()
+}
+
+#[laravel::test(app = one_lookup_at_once)]
+async fn a_client_that_goes_away_during_its_lookup_leaves_its_place_free(app: Application) -> laravel::Result<()> {
+    app.freeze_time();
+    let slow = User::named("Slow").await?.token(&["notes"], false).await?;
+    let ada = User::named("Ada").await?.token(&["notes"], false).await?;
+
+    let gone = task::timeout(100.milliseconds(), ping(&app, &slow)).await.unwrap_err();
+    assert!(gone.is::<task::TimedOut>());
+    task::sleep(100.milliseconds()).await;
+
+    // ...as does each lookup that ends...
+    assert_eq!(ping(&app, &ada).await, 200);
+    assert_eq!(ping(&app, &ada).await, 200);
 
     Ok(())
 }

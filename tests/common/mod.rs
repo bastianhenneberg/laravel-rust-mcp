@@ -46,7 +46,13 @@ impl McpHolder for User {
             return Ok(None);
         }
 
-        User::query().find(id).await
+        let user = User::query().find(id).await?;
+        // A lookup that takes its time, for a client that goes away during it...
+        if user.as_ref().is_some_and(|user| user.name == "Slow") {
+            laravel::task::sleep(500.milliseconds()).await;
+        }
+
+        Ok(user)
     }
 
     fn mcp_holder_id(&self) -> i64 {
