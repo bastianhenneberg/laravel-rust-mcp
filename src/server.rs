@@ -24,7 +24,7 @@ use serde_json::{Map, Value};
 
 use crate::area::{Areas, McpHolder};
 use crate::audit::{self, Outcome, SecretFields};
-use crate::settings::{self, AreaState, McpSettings};
+use crate::settings::{AreaState, McpSettings};
 use crate::token::{Client, McpToken};
 use crate::tool::{McpRequest, Tool, Tools};
 
@@ -68,12 +68,7 @@ pub(crate) async fn serve<U: McpHolder + 'static>(
     token.mark_used(client(&request, message.as_ref())).await?;
     // Only for a real token: one query reads every switch, the areas' among them, and stores the defaults of those
     // never set. A request without a token reads the endpoint's own switch alone...
-    // ...and switches nobody can read close their areas below, rather than failing the request...
-    if let Err(error) = feature::all().await
-        && !settings::is_unreadable(&error)
-    {
-        return Err(error);
-    }
+    feature::all().await?;
     let settings = McpSettings::current().await?;
 
     let session = Session {

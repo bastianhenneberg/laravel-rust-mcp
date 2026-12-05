@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
+## 0.1.3 – unreleased
+
+### Fixed
+
+- The first requests that read the areas' switches at the same moment on a fresh installation no longer get every area off, or a `500` from `feature::all()` with "The MCP areas' switches were stored once, but can't be read now". `mcp-access_areas_stored` is now set only once the states are stored, not before: a request reading them at the same moment took the note for states that were gone.
+- `feature::all()`, and so the application's shared features, no longer fails on states that were stored once but aren't JSON or are gone. The store now replaces them with `"unreadable"`, which keeps every area off with a warning in the log until the settings are saved, just as the MCP endpoint and the settings page did before. States stored as anything but a map or switched off as a flag stay as they are, as before.
+
 ## 0.1.2 – 2026-12-05
 
 ### Added

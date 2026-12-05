@@ -124,7 +124,7 @@ async fn stored_areas() -> laravel::Result<Option<String>> {
 }
 
 #[laravel::test(app = stored_in_the_database)]
-async fn a_switch_nobody_can_read_closes_its_area_and_stays_stored(app: Application) -> laravel::Result<()> {
+async fn a_switch_nobody_can_read_closes_its_area(app: Application) -> laravel::Result<()> {
     let ada = admin().await?;
     let states = async || {
         app.get("/admin/mcp/settings")
@@ -154,19 +154,21 @@ async fn a_switch_nobody_can_read_closes_its_area_and_stays_stored(app: Applicat
     assert_eq!(states().await, [r#""notes": "off""#, r#""admin": "off""#]);
     assert_eq!(stored_areas().await?.as_deref(), Some(r#"["notes"]"#));
 
-    // ...as do states switched off as a flag, states that aren't JSON at all, and states that are gone...
+    // ...as do states switched off as a flag...
     store_areas("false").await?;
     assert_eq!(states().await, [r#""notes": "off""#, r#""admin": "off""#]);
     assert_eq!(stored_areas().await?.as_deref(), Some("false"));
+
+    // ...and states that aren't JSON at all or are gone, which the store replaces with a value that keeps them closed...
     store_areas("kaputt").await?;
     assert_eq!(states().await, [r#""notes": "off""#, r#""admin": "off""#]);
-    assert_eq!(stored_areas().await?.as_deref(), Some("kaputt"));
+    assert_eq!(stored_areas().await?.as_deref(), Some(r#""unreadable""#));
     laravel::db::table("features")
         .filter(laravel::db::col("name").eq("mcp-access_areas"))
         .delete()
         .await?;
     assert_eq!(states().await, [r#""notes": "off""#, r#""admin": "off""#]);
-    assert_eq!(stored_areas().await?, None);
+    assert_eq!(stored_areas().await?.as_deref(), Some(r#""unreadable""#));
 
     // ...until whoever looks after MCP saves them again...
     app.put("/admin/mcp/settings")
@@ -238,7 +240,7 @@ async fn switches_an_earlier_version_stored_close_once_they_cant_be_read(app: Ap
     assert_eq!(page["areas"][0]["state"], "off");
     assert_eq!(page["areas"][1]["state"], "off");
     assert_eq!(listed_tools(&app, &token).await, Vec::<String>::new());
-    assert_eq!(stored_areas().await?.as_deref(), Some("kaputt"));
+    assert_eq!(stored_areas().await?.as_deref(), Some(r#""unreadable""#));
 
     // ...as do states that are gone.
     laravel::db::table("features")
@@ -247,7 +249,52 @@ async fn switches_an_earlier_version_stored_close_once_they_cant_be_read(app: Ap
         .await?;
     assert_eq!(listed_tools(&app, &token).await, Vec::<String>::new());
     assert_eq!(settings().await.assert_ok().json()["areas"][0]["state"], "off");
-    assert_eq!(stored_areas().await?, None);
+    assert_eq!(stored_areas().await?.as_deref(), Some(r#""unreadable""#));
+
+    Ok(())
+}
+
+#[laravel::test(app = stored_in_the_database)]
+async fn the_first_requests_at_the_same_moment_find_every_area_on(app: Application) -> laravel::Result<()> {
+    let ada = admin().await?;
+
+    // A fresh installation: none of them may take another's first read for states that were stored once and are gone.
+    let pages = laravel::task::map(0..20, 20, async |_| -> laravel::Result<_> {
+        Ok(app
+            .get("/admin/mcp/settings")
+            .header("accept", "application/json")
+            .acting_as(&ada)
+            .await
+            .assert_ok()
+            .json())
+    })
+    .await?;
+
+    for page in pages {
+        assert_eq!(page["areas"][0]["state"], "on", "{page}");
+        assert_eq!(page["areas"][1]["state"], "on", "{page}");
+    }
+    assert_eq!(stored_areas().await?.as_deref(), Some("{}"));
+
+    Ok(())
+}
+
+#[laravel::test(app = stored_in_the_database)]
+async fn reading_every_feature_closes_switches_that_cant_be_read_rather_than_failing(
+    app: Application,
+) -> laravel::Result<()> {
+    let ada = admin().await?;
+    app.get("/admin/mcp/settings")
+        .header("accept", "application/json")
+        .acting_as(&ada)
+        .await
+        .assert_ok();
+    store_areas("kaputt").await?;
+
+    assert_eq!(laravel::feature::all().await?["mcp-access_areas"], "unreadable");
+    let settings = McpSettings::current().await?;
+    assert_eq!(settings.areas.get("notes"), Some(&AreaState::Off));
+    assert_eq!(settings.areas.get("admin"), Some(&AreaState::Off));
 
     Ok(())
 }
