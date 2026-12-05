@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
-## 0.2.0 – unreleased
+## 0.2.0 – 2026-12-05
 
 MCP clients sign in with API tokens of `laravel-rust-api-tokens` now; the package keeps no tokens of its own. The README's "Upgrading from 0.1" lists every step.
 
@@ -12,6 +12,7 @@ MCP clients sign in with API tokens of `laravel-rust-api-tokens` now; the packag
 
 - **Breaking:** tokens are API tokens. Issuing, storing, checking, the checksum, the expiry, the token limit and the limits on guessing (30 failures a minute and 100 lookups at once per address, as before) are the API tokens'. A token's areas are its abilities, and changing things is the ability `mcp:write`; a token reaches an area while its holder may still reach the area and grant its ability, both asked on every request.
 - **Breaking:** areas are an enum of the application implementing `McpArea`, each an API token `Ability`; `Area::new` and `opt_in` are gone. `McpHolder` builds on `HasApiTokens` and names the enum as `Area`; `mcp_holder` and `mcp_holder_id` are gone, `reaches(&self, &Area)` is `may_reach(&self, Area)` and, like `may_use_mcp`, has no default, so that the application decides who reaches each area even though `may_grant` grants everything by default.
+- **Breaking:** `OfferedArea` has the fields `name`, `label` and `preselected` of its own instead of `area: Area`; its JSON stays the same.
 - **Breaking:** `NewToken` takes `access: Access` and `expires_in_days` instead of `read_only` and `expiry`, and `issue` returns the API tokens' `NewAccessToken`. `Expiry`, `Issued`, `McpToken`, `tokens_of`, `has_tokens`, `revoke_all_of`, `TokenLimit`, `LookupLimit`, `TOO_MANY_TOKENS`, `NAME_INVISIBLE` and `USER` are gone (`holder.revoke_tokens()` replaces `revoke_all_of`), and so are `max_tokens_per_holder` and `max_lookups_at_once` on the provider, whose `new` takes only the tools.
 - **Breaking:** `Tool::input_schema` returns a JSON object; `schema::<T>()` derives it from the arguments' type with `schemars`.
 - **Breaking:** where a log entry came from is `McpAction::origin()`, an `Origin`: a token with its id and name, or a person in the browser, each in columns of their own. `source` and `by` among the arguments are gone, and the table refuses an entry with both, or with only part of either. `Origin::Unrecorded` is a change in the browser that 0.1 logged without who made it.
