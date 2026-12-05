@@ -49,7 +49,7 @@ pub use settings::{AreaState, McpSettings};
 pub use switch::endpoint;
 pub use token::{
     AREA_CLOSED, AREAS_REQUIRED, CONNECTED_WITHIN_MINUTES, ListedToken, NewToken, WRITE_CLOSED, access_of,
-    is_connected, issue, reaches,
+    is_connected, issue, last_clients_of, reaches,
 };
 pub use tool::{ARGUMENTS_UNREADABLE, Called, Effect, McpRequest, Tool, Tools, arguments, schema};
 #[cfg(feature = "ui")]

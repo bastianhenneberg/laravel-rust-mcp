@@ -18,8 +18,7 @@ use laravel_rust_api_tokens::ApiToken;
 
 use super::{Administration, Asking, Described, Holder, Revoked, Visible};
 use crate::area::Areas;
-use crate::token::TokenClient;
-use crate::{CONNECTED_WITHIN_MINUTES, ListedToken};
+use crate::{CONNECTED_WITHIN_MINUTES, ListedToken, last_clients_of};
 
 const PER_PAGE: u64 = 25;
 
@@ -212,11 +211,7 @@ pub async fn index(Query(filter): Query<TokenFilter>, request: Request) -> larav
         .await?;
 
     let areas = laravel::resolve::<Areas>().await?;
-    let mut clients: HashMap<i64, TokenClient> = TokenClient::of(&found)
-        .await?
-        .into_iter()
-        .map(|client| (client.token_id, client))
-        .collect();
+    let mut clients = last_clients_of(&found).await?;
     let mut tokens = Vec::new();
     for token in found {
         let holder = Holder::new(&token.holder_type, token.holder_id);

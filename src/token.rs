@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use laravel::model::{model, row};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
@@ -115,20 +117,6 @@ pub(crate) struct TokenClient {
     pub(crate) updated_at: Timestamp,
 }
 
-impl TokenClient {
-    /// The clients of `tokens`, by token, in one query.
-    pub(crate) async fn of(tokens: &[ApiToken]) -> laravel::Result<Vec<Self>> {
-        if tokens.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        TokenClient::query()
-            .filter(TokenClient::token_id.is_in(tokens.iter().map(|token| token.id).collect::<Vec<_>>()))
-            .get()
-            .await
-    }
-}
-
 /// Who is using a token, as far as the request tells.
 #[derive(Clone, Debug)]
 pub(crate) enum Client<'a> {
@@ -188,6 +176,28 @@ fn is_format(character: char) -> bool {
     get_general_category(character) == GeneralCategory::Format
 }
 
+/// The name of the client that last used each of `tokens`, by the token's id, read in one query. A token no client
+/// has used yet has none.
+///
+/// # Errors
+///
+/// When the clients can't be read.
+pub async fn last_clients_of(tokens: &[ApiToken]) -> laravel::Result<HashMap<i64, String>> {
+    if tokens.is_empty() {
+        return Ok(HashMap::new());
+    }
+
+    let clients = TokenClient::query()
+        .filter(TokenClient::token_id.is_in(tokens.iter().map(|token| token.id).collect::<Vec<_>>()))
+        .get()
+        .await?;
+
+    Ok(clients
+        .into_iter()
+        .map(|client| (client.token_id, client.name))
+        .collect())
+}
+
 /// A token as a page lists it, with the URL that revokes it.
 #[derive(Debug, Serialize)]
 pub struct ListedToken {
@@ -221,17 +231,43 @@ struct ListedHolder {
 
 impl ListedToken {
     /// `token` of a holder whose areas are `A`, for a list; an area the application no longer declares is left out.
+    /// For a list of several, [`ListedToken::all`] reads their clients at once.
     ///
     /// # Errors
     ///
     /// When the client that last used it can't be read.
     pub async fn new<A: McpArea>(token: ApiToken, revoke: String) -> laravel::Result<Self> {
-        let client = TokenClient::of(std::slice::from_ref(&token)).await?.pop();
+        let mut clients = last_clients_of(std::slice::from_ref(&token)).await?;
+        let client = clients.remove(&token.id);
 
         Ok(Self::listed(token, client, &Areas::of::<A>(), revoke))
     }
 
-    pub(crate) fn listed(token: ApiToken, client: Option<TokenClient>, areas: &Areas, revoke: String) -> Self {
+    /// `tokens` of a holder whose areas are `A`, in their order, each with the URL `revoke` gives for it, such as
+    /// `|token| route!(destroy, token)`. The clients that last used them are read in one query, however many there
+    /// are.
+    ///
+    /// # Errors
+    ///
+    /// When the clients can't be read, or whatever `revoke` fails with.
+    pub async fn all<A: McpArea>(
+        tokens: Vec<ApiToken>,
+        mut revoke: impl FnMut(&ApiToken) -> laravel::Result<String>,
+    ) -> laravel::Result<Vec<Self>> {
+        let mut clients = last_clients_of(&tokens).await?;
+        let areas = Areas::of::<A>();
+
+        tokens
+            .into_iter()
+            .map(|token| {
+                let revoke = revoke(&token)?;
+                let client = clients.remove(&token.id);
+                Ok(Self::listed(token, client, &areas, revoke))
+            })
+            .collect()
+    }
+
+    pub(crate) fn listed(token: ApiToken, last_client: Option<String>, areas: &Areas, revoke: String) -> Self {
         Self {
             id: token.id,
             expired: token.is_expired(),
@@ -248,7 +284,7 @@ impl ListedToken {
             name: token.name,
             created_at: token.created_at,
             last_used_at: token.last_used_at,
-            last_client: client.map(|client| client.name),
+            last_client,
             expires_at: token.expires_at,
             revoke: Some(revoke),
             holder: None,

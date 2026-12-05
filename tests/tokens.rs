@@ -1,5 +1,7 @@
 mod common;
 
+use std::collections::HashMap;
+
 use common::{ADMIN, Area, NOTES, User};
 use laravel::model::update;
 use laravel::testing::prelude::*;
@@ -7,7 +9,7 @@ use laravel::validation::InvalidInput;
 use laravel_rust_api_tokens::{ApiToken, HasApiTokens};
 use laravel_rust_mcp_access::{
     AREA_CLOSED, AREAS_REQUIRED, ARGUMENTS_UNREADABLE, Access, AreaState, ListedToken, MESSAGES, McpSettings, NewToken,
-    OfferedArea, WRITE, WRITE_CLOSED, access_of, issue, offered_to, reaches,
+    OfferedArea, WRITE, WRITE_CLOSED, access_of, issue, last_clients_of, offered_to, reaches,
 };
 
 fn new_token(areas: &[Area], access: Access) -> NewToken<Area> {
@@ -142,6 +144,74 @@ async fn a_holder_who_may_not_write_issues_only_tokens_that_read(_app: Applicati
     );
     assert!(reader.tokens().await?.is_empty());
     issue(&reader, new_token(&[Area::Notes], Access::Read)).await?;
+
+    Ok(())
+}
+
+/// Notes that the client `name` used the token `id`, as the server does when it introduces itself.
+async fn used_by(id: i64, name: &str) -> laravel::Result<()> {
+    laravel::db::query!(
+        "INSERT INTO mcp_token_clients (token_id, name, created_at, updated_at) VALUES ({id}, {name}, now(), now())"
+    )
+    .update()
+    .await?;
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn tokens_are_listed_all_at_once_in_their_order_each_with_its_client(_app: Application) -> laravel::Result<()> {
+    let ada = User::named("Ada").await?;
+    let reading = issue(&ada, new_token(&[Area::Notes], Access::Read)).await?.token.id;
+    let writing = issue(&ada, new_token(&[Area::Notes], Access::ReadWrite))
+        .await?
+        .token
+        .id;
+    used_by(writing, "claude-code 2.1.0").await?;
+    let tokens = vec![
+        ApiToken::find_or_fail(writing).await?,
+        ApiToken::find_or_fail(reading).await?,
+    ];
+
+    assert_eq!(
+        last_clients_of(&tokens).await?,
+        HashMap::from([(writing, "claude-code 2.1.0".to_owned())])
+    );
+    assert!(last_clients_of(&[]).await?.is_empty());
+
+    let listed = ListedToken::all::<Area>(tokens.clone(), |token| Ok(format!("/revoke/{}", token.id))).await?;
+    let listed = serde_json::to_value(listed)?;
+    let shown = |field: &str| {
+        listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|token| token[field].clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(shown("id"), [json!(writing), json!(reading)]);
+    assert_eq!(shown("access"), [json!("read_write"), json!("read")]);
+    assert_eq!(shown("last_client"), [json!("claude-code 2.1.0"), json!(null)]);
+    assert_eq!(
+        shown("revoke"),
+        [json!(format!("/revoke/{writing}")), json!(format!("/revoke/{reading}"))]
+    );
+    // ...as the one by one listing does,
+    assert_eq!(
+        listed[0],
+        serde_json::to_value(ListedToken::new::<Area>(tokens[0].clone(), format!("/revoke/{writing}")).await?)?
+    );
+    assert!(
+        ListedToken::all::<Area>(Vec::new(), |_| unreachable!())
+            .await?
+            .is_empty()
+    );
+
+    // ...and a URL that can't be made fails the list.
+    let refused = ListedToken::all::<Area>(tokens, |_| laravel::abort!(500, "No route"))
+        .await
+        .unwrap_err();
+    assert_eq!(refused.to_string(), "No route");
 
     Ok(())
 }

@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
+## 0.2.1 – unreleased
+
+### Added
+
+- `ListedToken::all::<A>(tokens, revoke)` lists many tokens and reads the clients that last used them in one query, where `ListedToken::new` reads one per token; `revoke` gives each token's URL.
+- `last_clients_of(&tokens)`: the names of the clients that last used `tokens`, by token id, in one query, for a list of the application's own, such as a tool's.
+
 ## 0.2.0 – 2026-12-05
 
 MCP clients sign in with API tokens of `laravel-rust-api-tokens` now; the package keeps no tokens of its own. The README's "Upgrading from 0.1" lists every step.
