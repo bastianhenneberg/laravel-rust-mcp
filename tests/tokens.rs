@@ -217,6 +217,23 @@ async fn tokens_are_listed_all_at_once_in_their_order_each_with_its_client(_app:
 }
 
 #[laravel::test(app = common::create)]
+async fn the_clients_of_a_holders_tokens_leave_out_everyone_elses(_app: Application) -> laravel::Result<()> {
+    let ada = User::named("Ada").await?;
+    let bob = User::named("Bob").await?;
+    let adas = issue(&ada, new_token(&[Area::Notes], Access::Read)).await?.token.id;
+    let bobs = issue(&bob, new_token(&[Area::Notes], Access::Read)).await?.token.id;
+    used_by(adas, "claude-code 2.1.0").await?;
+    used_by(bobs, "cursor 1.7").await?;
+
+    assert_eq!(
+        last_clients_of(&ada.tokens().await?).await?,
+        HashMap::from([(adas, "claude-code 2.1.0".to_owned())])
+    );
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
 async fn a_token_given_every_ability_is_listed_as_reaching_every_area(_app: Application) -> laravel::Result<()> {
     let ada = User::named("Ada").await?;
     let everything = ada.create_token("Console").every_ability().await?.token;
