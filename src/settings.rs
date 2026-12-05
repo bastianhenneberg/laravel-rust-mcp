@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use laravel::db;
 use laravel::feature::{self, flag};
 use laravel::prelude::Enum;
 use serde::{Deserialize, Serialize};
@@ -112,19 +113,23 @@ impl McpSettings {
         Self { enabled, areas }
     }
 
-    /// Stores the switches for every later request.
+    /// Stores the switches for every later request, all or none.
     ///
     /// # Errors
     ///
     /// When the feature store can't be written.
     pub async fn save(self) -> laravel::Result<()> {
-        if self.enabled {
-            feature::activate(endpoint).await?;
-        } else {
-            feature::deactivate(endpoint).await?;
-        }
+        let areas = serde_json::to_value(self.areas)?;
+        db::transaction(async |_| {
+            if self.enabled {
+                feature::activate(endpoint).await?;
+            } else {
+                feature::deactivate(endpoint).await?;
+            }
 
-        feature::activate_with(area_states, serde_json::to_value(self.areas)?).await
+            feature::activate_with(area_states, areas.clone()).await
+        })
+        .await
     }
 
     /// The state of the area stored as `name`.

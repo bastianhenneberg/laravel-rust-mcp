@@ -36,6 +36,7 @@ MCP clients sign in with API tokens of `laravel-rust-api-tokens` now; the packag
 - Arguments that miss a field or have one of the wrong type are named field by field, such as "The enabled field is required.", instead of only "The value doesn't fit the tool's schema." for all of them.
 - The warning that the areas' switches "were stored once, but can't be read now" is only logged when they were; a request that lost the race to store the first states no longer logs it.
 - The log page asks who made changes in the browser once per page, not once per entry.
+- `McpSettings::save` stores the switch for MCP and the areas' states in one transaction: a failure between them no longer leaves MCP switched on or off with the areas of before.
 
 ## 0.1.3 – 2026-12-05
 

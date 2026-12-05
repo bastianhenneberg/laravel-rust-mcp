@@ -123,6 +123,53 @@ async fn stored_areas() -> laravel::Result<Option<String>> {
 }
 
 #[laravel::test(app = stored_in_the_database)]
+async fn the_switches_are_saved_together_or_not_at_all(_app: Application) -> laravel::Result<()> {
+    McpSettings::current().await?.with_enabled(true).save().await?;
+    let stored = async || -> laravel::Result<(Option<String>, Option<String>)> {
+        let value = async |name: &str| {
+            laravel::db::table("features")
+                .filter(laravel::db::col("name").eq(name))
+                .value::<String>("value")
+                .await
+        };
+        Ok((value("mcp-access").await?, value("mcp-access_areas").await?))
+    };
+    let before = stored().await?;
+    assert_eq!(before, (Some("true".to_owned()), Some("{}".to_owned())));
+
+    // The database refuses the areas' states, as a full disk or a lost connection would...
+    laravel::db::query!(
+        "CREATE FUNCTION refuse_areas() RETURNS trigger AS $$
+        BEGIN
+            IF NEW.name = 'mcp-access_areas' THEN RAISE EXCEPTION 'refused'; END IF;
+            RETURN NEW;
+        END $$ LANGUAGE plpgsql"
+    )
+    .statement()
+    .await?;
+    laravel::db::query!(
+        "CREATE TRIGGER refuse_areas BEFORE INSERT OR UPDATE ON features FOR EACH ROW EXECUTE FUNCTION refuse_areas()"
+    )
+    .statement()
+    .await?;
+
+    let saved = McpSettings::current()
+        .await?
+        .with_enabled(false)
+        .with_state(Area::Admin, AreaState::Off)
+        .save()
+        .await;
+    assert!(saved.is_err());
+    assert_eq!(
+        stored().await?,
+        before,
+        "MCP stays on when the areas can't be stored with it"
+    );
+
+    Ok(())
+}
+
+#[laravel::test(app = stored_in_the_database)]
 async fn a_switch_nobody_can_read_closes_its_area(app: Application) -> laravel::Result<()> {
     let ada = admin().await?;
     let states = async || {
