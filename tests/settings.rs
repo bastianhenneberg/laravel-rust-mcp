@@ -101,6 +101,71 @@ async fn a_state_no_area_can_have_is_refused(app: Application) -> laravel::Resul
     Ok(())
 }
 
+/// The application with its switches in the database, where a hand can change them.
+fn stored_in_the_database() -> Application {
+    common::configure().with_envs([("FEATURE_STORE", "database")]).create()
+}
+
+/// Writes the areas' switches as a hand or another version of the package might have.
+async fn store_areas(value: &str) -> laravel::Result<()> {
+    laravel::db::table("features")
+        .filter(laravel::db::col("name").eq("mcp-access_areas"))
+        .update(laravel::db::values! { value: value })
+        .await?;
+
+    Ok(())
+}
+
+async fn stored_areas() -> laravel::Result<Option<String>> {
+    laravel::db::table("features")
+        .filter(laravel::db::col("name").eq("mcp-access_areas"))
+        .value("value")
+        .await
+}
+
+#[laravel::test(app = stored_in_the_database)]
+async fn a_switch_nobody_can_read_closes_its_area_and_stays_stored(app: Application) -> laravel::Result<()> {
+    let ada = admin().await?;
+    let states = async || {
+        app.get("/admin/mcp/settings")
+            .header("accept", "application/json")
+            .acting_as(&ada)
+            .await
+            .assert_ok()
+            .json()["areas"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|area| format!("{}: {}", area["name"], area["state"]))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(states().await, [r#""notes": "on""#, r#""admin": "on""#]);
+
+    // A state this version doesn't know closes only its area...
+    store_areas(r#"{"notes":"aus","admin":"read_only"}"#).await?;
+    assert_eq!(states().await, [r#""notes": "off""#, r#""admin": "read_only""#]);
+    assert_eq!(
+        stored_areas().await?.as_deref(),
+        Some(r#"{"notes":"aus","admin":"read_only"}"#)
+    );
+
+    // ...and states that aren't a map close every area...
+    store_areas(r#"["notes"]"#).await?;
+    assert_eq!(states().await, [r#""notes": "off""#, r#""admin": "off""#]);
+    assert_eq!(stored_areas().await?.as_deref(), Some(r#"["notes"]"#));
+
+    // ...until whoever looks after MCP saves them again...
+    app.put("/admin/mcp/settings")
+        .header("accept", "application/json")
+        .acting_as(&ada)
+        .json(json!({ "enabled": true, "areas": { "notes": "on", "admin": "on" } }))
+        .await
+        .assert_ok();
+    assert_eq!(states().await, [r#""notes": "on""#, r#""admin": "on""#]);
+
+    Ok(())
+}
+
 #[laravel::test(app = common::create)]
 fn the_menu_names_the_pages_where_they_are_mounted(_app: Application) {
     let items: Vec<(&str, String)> = menu().into_iter().map(|item| (item.label, item.href)).collect();

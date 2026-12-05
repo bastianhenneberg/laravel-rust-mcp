@@ -15,7 +15,8 @@ use serde_json::Value;
 use super::listing::{self, Direction, Pages};
 use super::tokens::Choice;
 use super::{Administration, Asking, Holder, Visible, WritingTools};
-use crate::{McpAction, Outcome, Source, USER};
+use crate::audit::{MADE_BY, MadeBy};
+use crate::{McpAction, Outcome, Source};
 
 const PER_PAGE: u64 = 50;
 
@@ -139,7 +140,7 @@ impl ListedAction {
     #[must_use]
     pub fn own(action: McpAction) -> Self {
         let mut arguments = action.arguments.0.clone();
-        let by = take_by(&mut arguments).map(|(_, name)| name);
+        let by = take_by(&action, &mut arguments).map(|(_, name)| name);
 
         Self::with(action, arguments, None, None, by)
     }
@@ -167,15 +168,16 @@ impl ListedAction {
     }
 }
 
-/// Who made a change in the browser, taken out of the entry's `arguments`, where the log keeps them.
-fn take_by(arguments: &mut Value) -> Option<(Holder, String)> {
-    let by = arguments.as_object_mut()?.remove("by")?;
-    let holder = Holder::new(
-        by["kind"].as_str().unwrap_or(USER),
-        by["id"].as_i64().unwrap_or_default(),
-    );
+/// Who made a change in the browser, taken out of the `arguments` of `action`, where the log keeps them. Only an entry
+/// made in the browser names them there: in one from a token, the client chose every argument.
+fn take_by(action: &McpAction, arguments: &mut Value) -> Option<(Holder, String)> {
+    if action.source != Source::Web {
+        return None;
+    }
+    let by = arguments.as_object_mut()?.remove(MADE_BY)?;
+    let by = serde_json::from_value::<MadeBy>(by).ok()?;
 
-    Some((holder, by["name"].as_str().unwrap_or_default().to_owned()))
+    Some((Holder::new(by.kind, by.id), by.name))
 }
 
 #[derive(Serialize)]
@@ -233,7 +235,7 @@ pub async fn index(Query(filter): Query<ActionFilter>, request: Request) -> lara
     for action in found {
         let holder = Holder::new(&action.holder_type, action.holder_id);
         let mut arguments = action.arguments.0.clone();
-        let by = match take_by(&mut arguments) {
+        let by = match take_by(&action, &mut arguments) {
             Some((by, name)) => Some(administration.0.made_by(&request, &by, &name).await?),
             None => None,
         };

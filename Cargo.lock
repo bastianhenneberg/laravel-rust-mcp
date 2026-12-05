@@ -2029,7 +2029,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-mcp-access"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "base64 0.23.1",
  "laravel-rust",
@@ -2038,6 +2038,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "subtle",
+ "tracing",
  "unicode-general-category",
 ]
 

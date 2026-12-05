@@ -2,10 +2,10 @@ use laravel::db::Json;
 use laravel::model::{create, model};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::area::McpHolder;
+use crate::area::{McpHolder, USER};
 use crate::token::McpToken;
 
 /// A call of a tool that does more than [read](crate::Effect::Reads), refused ones included.
@@ -85,6 +85,23 @@ pub(crate) async fn record(
     Ok(())
 }
 
+/// Where an entry made in the browser keeps who made it, among its `arguments`.
+pub(crate) const MADE_BY: &str = "by";
+
+/// Who made a change in the browser, as the log keeps it.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct MadeBy {
+    /// Their kind of holder; entries from before there were several kinds name none, and were made by users.
+    #[serde(default = "user")]
+    pub(crate) kind: String,
+    pub(crate) id: i64,
+    pub(crate) name: String,
+}
+
+fn user() -> String {
+    USER.to_owned()
+}
+
 /// Logs a change made in the browser to `holder`, such as setting up a service account or issuing it a token, as
 /// `action` with `arguments`, under the name of `by`, who made it.
 ///
@@ -102,10 +119,12 @@ pub async fn record_from_browser(
 ) -> laravel::Result<()> {
     let mut arguments = arguments;
     if let Some(fields) = arguments.as_object_mut() {
-        fields.insert(
-            "by".to_owned(),
-            json!({ "kind": by.holder_kind(), "id": by.mcp_holder_id(), "name": by.holder_name() }),
-        );
+        let by = MadeBy {
+            kind: by.holder_kind().to_owned(),
+            id: by.mcp_holder_id(),
+            name: by.holder_name(),
+        };
+        fields.insert(MADE_BY.to_owned(), serde_json::to_value(by)?);
     }
     create!(McpAction {
         holder_type: holder.holder_kind(),

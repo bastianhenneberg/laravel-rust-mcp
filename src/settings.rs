@@ -3,8 +3,9 @@ use std::collections::BTreeMap;
 use laravel::feature::{self, flag};
 use laravel::prelude::Enum;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
-use crate::area::Area;
+use crate::area::{Area, Areas};
 use crate::switch::endpoint;
 
 /// How far tokens reach into an [`Area`], as the installation's administrator switched it.
@@ -51,13 +52,22 @@ impl Default for McpSettings {
 impl McpSettings {
     /// The switches as stored; read from the store once per request however often asked.
     ///
+    /// A state this version doesn't know, such as one a newer version or a hand wrote, switches its area off, and
+    /// states stored as anything but a map switch every area off, each with a warning in the log: a switch nobody can
+    /// read is no reason to open an area. The stored value stays as it is until the settings are saved.
+    ///
     /// # Errors
     ///
     /// When the feature store can't be read.
     pub async fn current() -> laravel::Result<Self> {
+        let areas = match feature::value(area_states).await? {
+            Some(stored) => readable(stored, &*laravel::resolve::<Areas>().await?),
+            None => BTreeMap::new(),
+        };
+
         Ok(Self {
             enabled: feature::active(endpoint).await?,
-            areas: feature::value(area_states).await?.unwrap_or_default(),
+            areas,
         })
     }
 
@@ -73,7 +83,7 @@ impl McpSettings {
             feature::deactivate(endpoint).await?;
         }
 
-        feature::activate_with(area_states, self.areas).await
+        feature::activate_with(area_states, serde_json::to_value(self.areas)?).await
     }
 
     /// The state of `area`.
@@ -89,13 +99,35 @@ impl McpSettings {
     }
 }
 
-// A state an older version knew and this one doesn't makes the stored value unreadable; the store then runs this
-// again, which opens every area: closing one stays a decision someone takes again...
+/// The states in `stored`, those that can't be read switched off.
+fn readable(stored: Value, declared: &Areas) -> BTreeMap<String, AreaState> {
+    let Value::Object(states) = stored else {
+        tracing::warn!(%stored, "The MCP areas' switches can't be read, so every area is off until they are saved.");
+        return declared
+            .iter()
+            .map(|area| (area.name.to_owned(), AreaState::Off))
+            .collect();
+    };
+
+    states
+        .into_iter()
+        .map(|(area, state)| {
+            let read = AreaState::deserialize(&state).unwrap_or_else(|_| {
+                tracing::warn!(%area, %state, "An MCP area's switch can't be read, so the area is off until it is saved.");
+                AreaState::Off
+            });
+            (area, read)
+        })
+        .collect()
+}
+
+// Kept as plain JSON: a value of the type the states have would be one the store throws away when it can't read it,
+// and replaces by this, which opens every area...
 #[flag(name = "mcp-access_areas")]
 #[expect(
     clippy::unnecessary_wraps,
     reason = "a flag with a value is `Some(value)`, `None` would mean off"
 )]
-fn area_states() -> Option<BTreeMap<String, AreaState>> {
-    Some(BTreeMap::new())
+fn area_states() -> Option<Value> {
+    Some(Value::Object(serde_json::Map::new()))
 }

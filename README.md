@@ -151,7 +151,7 @@ laravel::feature::deactivate(laravel_rust_mcp_access::endpoint).await?;
 
 `laravel mcp-access:disable` and `laravel mcp-access:enable` do the same, and so does the settings page. The pages for looking after tokens and the settings are not behind the switch: tokens can still be revoked while MCP is off, and MCP switched on again.
 
-Apart from the switch, the settings keep each area on, to reading only, or off (`McpSettings`, stored under `mcp-access_areas`). Switching MCP off and on again leaves them as they were.
+Apart from the switch, the settings keep each area on, to reading only, or off (`McpSettings`, stored under `mcp-access_areas`). Switching MCP off and on again leaves them as they were. A state this version can't read, such as one a newer version or a hand wrote, switches its area off, and states stored as anything but a map switch every area off, with a warning in the log; the stored value stays until the settings are saved.
 
 `laravel_rust_mcp_access::menu()` lists the package's pages you mounted, for your menu, with their label key, link and flag. Show each to whoever passes the guard you mounted it behind.
 
@@ -194,7 +194,7 @@ Besides the pages for the tokens, the log and the settings, `vendor/mcp-access/c
 - 2025-11-25 and 2025-06-18 begin with `initialize`; every request after it names its version in `MCP-Protocol-Version`.
 - A version the server doesn't speak gets `400` with `-32022`, the versions it speaks and the one requested. A body that isn't JSON gets `400` with `-32700`.
 
-- A missing, wrong or expired token, or a user who may no longer use MCP, gets `401` with `WWW-Authenticate: Bearer realm="mcp"`, the same for every reason. Failed attempts are limited to 30 a minute per address.
+- A missing, wrong or expired token, or a user who may no longer use MCP, gets `401` with `WWW-Authenticate: Bearer realm="mcp"`, the same for every reason. Failed attempts are limited to 30 a minute per address; past that, nothing is looked up and every request from it gets `429`, even one with a working token, until the minute is over. A request with more than one `Authorization` header gets `401` too: a proxy in between may have read another one.
 - A token makes up to 50 requests a minute, the whole minute at once if need be; past that it gets `429` with `Retry-After`, the seconds until it may go on. Bodies are limited to 256 KB, and a browser's request from another origin gets `403`.
 - A tool the token may not use answers exactly like one that doesn't exist.
 
@@ -210,7 +210,7 @@ The effect is what a call does: `Effect::Reads`, `Creates` (something new on eve
 
 A tool that does more than read runs in a transaction together with its entry in `mcp_actions` (`McpAction`), and a call that fails is logged after the rollback. The entry keeps only the arguments the tool's schema declares, without secrets, after Rails' `filter_parameters` and the OWASP Logging Cheat Sheet. A field is secret, whatever the case, when its name contains `passw`, `passphrase`, `secret`, `token`, `crypt`, `credential`, `authorization`, `bearer`, `cookie` or `certificate`; when one of its words is `pwd`, `apikey`, `otp`, `totp`, `pin`, `jwt`, `salt`, `ssn`, `cvv`, `cvc`, `sid`, `dsn` or `mnemonic`; when it ends in the word `key` or `code` (`api_key`, `privateKey`, `recovery_codes`), but not after a word such as `primary`, `sort`, `zip` or `status`; or when it names a session (`session`, `session_id`, but not `session_count`). Its texts and numbers become `[removed]`, nested ones included, while `true`, `false` and `null` stay, so a switch such as `password_reset` still shows. Long texts are shortened and anything above 4 KB is replaced by its size. Call `prune(before)` from a scheduled task to delete the entries made before `before`; one made exactly then stays.
 
-A change a person makes in the browser to a holder who works only through tokens belongs in the same log, so that it tells the whole story of that holder: `record_from_browser(&me, &holder, "service_accounts_update", arguments)` writes an entry with the source `Web`, no token, and `me` under `by` in its arguments.
+A change a person makes in the browser to a holder who works only through tokens belongs in the same log, so that it tells the whole story of that holder: `record_from_browser(&me, &holder, "service_accounts_update", arguments)` writes an entry with the source `Web`, no token, and `me` under `by` in its arguments. Only entries with the source `Web` are read that way: in an entry from a token, `by` is an argument like any other.
 
 ## Looking after tokens
 
@@ -246,7 +246,7 @@ A holder appears in URLs and filters as `<kind>:<id>`, such as `user:5`.
 
 ## Tokens
 
-`issue(&user, NewToken { .. })` makes a token and returns it once in plain text as `cm_<id>_<secret>`. Prove first that whoever asks is the user, such as with their password. The errors of `issue` are the texts `AREAS_REQUIRED`, `AREA_CLOSED` and `TOO_MANY_TOKENS`. `MESSAGES` lists every error of the package with a name, such as `mcp_access_area_closed`; translate them by these names, since the English text may change in a patch release. `Issued` keeps the token out of its debug output, and `McpRequest` keeps out its headers, so neither shows it in a log line. `tokens_of(&user)` lists a user's tokens, and `ListedToken` is a token as a page shows it, with the URL that revokes it.
+`issue(&user, NewToken { .. })` makes a token and returns it once in plain text as `cm_<id>_<secret>`. Prove first that whoever asks is the user, such as with their password. The errors of `issue` are the framework's messages under `name` for an empty name or one longer than 255 characters, and the texts `NAME_INVISIBLE` (control or invisible characters in the name), `AREAS_REQUIRED`, `AREA_CLOSED` and `TOO_MANY_TOKENS`; the name is stored trimmed. `MESSAGES` lists every error of the package with a name, such as `mcp_access_area_closed`; translate them by these names, since the English text may change in a patch release. `Issued` keeps the token out of its debug output, and `McpRequest` keeps out its headers, so neither shows it in a log line. `tokens_of(&user)` lists a user's tokens, and `ListedToken` is a token as a page shows it, with the URL that revokes it.
 
 ## The routes
 
@@ -312,7 +312,7 @@ After `cargo update`, run `laravel mcp-access:ui` with `ui`, so the pages in `re
 
 ## Limitations
 
-- **A soft token limit.** Counting and creating take no lock, so two requests at the same moment may end one over the limit. It is there to stop tokens piling up, not to count them exactly.
+- **The token limit counts from the first token.** Issuing counts and creates under a lock on the holder's tokens, so requests at the same moment wait for each other. A holder without any token has nothing to lock yet: several first tokens issued at the very same moment may end over a limit below their number.
 - **No sessions, no notifications.** The endpoint answers each request on its own; it sends nothing unasked.
 - **Clients from mid-2025 on.** Protocol version 2025-03-26 isn't offered: a client that speaks only that one, such as one built on the TypeScript SDK before 1.13, gets 2025-11-25 back from `initialize` and stops there with its own message. A request after `initialize` without `MCP-Protocol-Version` gets `400` with `-32020`.
 

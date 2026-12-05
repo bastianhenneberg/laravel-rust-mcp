@@ -8,7 +8,9 @@ use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use laravel::time::civil::Date;
 use laravel_rust_mcp_access::oversight::actions::{self, ActionFilter};
-use laravel_rust_mcp_access::{McpAction, McpToken, Outcome, OwnTokens, Source, USER, Visible};
+use laravel_rust_mcp_access::{
+    ListedAction, McpAction, McpToken, Outcome, OwnTokens, Source, USER, Visible, record_from_browser,
+};
 use serde_json::Value;
 
 async fn admin(name: &str) -> laravel::Result<User> {
@@ -398,6 +400,39 @@ async fn the_log_lists_what_tokens_changed_with_its_filters(app: Application) ->
         .assert_json_path("tokens", json!([{ "id": ada_token, "name": "Laptop" }]))
         .assert_json_path("tools", json!(["notes_add"]))
         .assert_json_path("outcomes", json!(["done", "invalid", "denied", "failed"]));
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn only_a_change_made_in_the_browser_names_who_made_it(app: Application) -> laravel::Result<()> {
+    let olga = admin("Olga").await?;
+    let ada = User::named("Ada").await?;
+    record_from_browser(&olga, &ada, "tokens_issue", json!({ "name": "New" })).await?;
+    // Logged before there were several kinds of holder...
+    logged(&ada, Source::Web, json!({ "by": { "id": olga.id, "name": "Olga" } })).await?;
+    // A tool that takes a field `by`, called through a token: the client chose it...
+    let forged = json!({ "by": { "kind": USER, "id": olga.id, "name": "Olga" }, "body": "Milk" });
+    let from_token = logged(&ada, Source::Mcp, forged.clone()).await?;
+
+    app.get(format!("/oversight/mcp/actions?holder=user:{}", ada.id))
+        .header("accept", "application/json")
+        .acting_as(&olga)
+        .await
+        .assert_ok()
+        .assert_json_count_at("actions", 3)
+        .assert_json_path("actions.0.via_browser", false)
+        .assert_json_path("actions.0.by", Value::Null)
+        .assert_json_path("actions.0.arguments", forged.clone())
+        .assert_json_path("actions.1.by", "Olga")
+        .assert_json_path("actions.1.arguments", json!({}))
+        .assert_json_path("actions.2.via_browser", true)
+        .assert_json_path("actions.2.by", "Olga")
+        .assert_json_path("actions.2.tool", "tokens_issue")
+        .assert_json_path("actions.2.arguments", json!({ "name": "New" }));
+
+    let own = serde_json::to_value(ListedAction::own(from_token))?;
+    assert_eq!((&own["by"], &own["arguments"]), (&Value::Null, &forged));
 
     Ok(())
 }

@@ -5,6 +5,7 @@ use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use laravel::axum::body::Body;
 use laravel::axum::http::HeaderMap;
+use laravel::axum::http::header::AUTHORIZATION;
 use laravel::axum::http::request::Parts;
 use laravel::db;
 use laravel::feature;
@@ -31,6 +32,8 @@ const VERSION_META: &str = "io.modelcontextprotocol/protocolVersion";
 const CLIENT_META: &str = "io.modelcontextprotocol/clientInfo";
 const CAPABILITIES_META: &str = "io.modelcontextprotocol/clientCapabilities";
 const SERVER_META: &str = "io.modelcontextprotocol/serverInfo";
+/// Failed tokens an address may send in a minute: no secret of 40 random characters is guessed at that pace.
+const FAILED_ATTEMPTS: u32 = 30;
 
 /// Answers every MCP request at the route [`routes`](crate::routes) gives it.
 pub(crate) async fn serve<U: McpHolder + 'static>(
@@ -277,27 +280,42 @@ fn client<'a>(request: &'a Request, message: Option<&'a Value>) -> Client<'a> {
 }
 
 /// The token the request carries and its user, while both may still use MCP.
+///
+/// # Errors
+///
+/// `429` after too many failed attempts from the request's address, or when the token or its holder can't be read.
 async fn authenticate<U: McpHolder>(request: &Request) -> laravel::Result<Option<(McpToken, U)>> {
-    let token = match request.bearer_token() {
-        Some(plain) => McpToken::presented(plain).await?,
-        None => None,
+    let Some(plain) = sole_bearer_token(request) else {
+        return Ok(None);
     };
-    let user = match &token {
+
+    // Counted only when a token fails, per address: once over the limit nothing is looked up, so guessing stops
+    // instead of only slowing down. Guesses sent at once all pass this check before the first one fails, so a failure
+    // is counted with `attempt`, which counts and checks in one step: past the limit it answers 429, not 401...
+    let attempts = format!("mcp-auth:{}", request.ip());
+    let limit = Limit::per_minute(FAILED_ATTEMPTS);
+    rate_limit::check(&attempts, limit).await??;
+
+    if let Some(token) = McpToken::presented(plain).await?
         // A holder deleted without its tokens is no holder, and the token as wrong as a guess...
-        Some(token) => U::mcp_holder(&token.holder_type, token.holder_id).await?,
-        None => None,
-    };
-    if let (Some(token), Some(user)) = (token, user)
+        && let Some(user) = U::mcp_holder(&token.holder_type, token.holder_id).await?
         && user.may_use_mcp().await?
     {
         return Ok(Some((token, user)));
     }
 
-    // Only failures count, per address: the limit slows guessing down, which a secret of 40 random characters
-    // resists anyway, and costs a working client nothing. Each guess still costs the lookup of its token...
-    rate_limit::attempt(&format!("mcp-auth:{}", request.ip()), Limit::per_minute(30)).await??;
+    rate_limit::attempt(&attempts, limit).await??;
 
     Ok(None)
+}
+
+/// The bearer token of the request's only `Authorization` header: two leave open which one a proxy in between read.
+fn sole_bearer_token(request: &Request) -> Option<&str> {
+    if request.headers().get_all(AUTHORIZATION).iter().nth(1).is_some() {
+        return None;
+    }
+
+    request.bearer_token()
 }
 
 fn unauthenticated() -> Response {
@@ -498,9 +516,11 @@ fn to_value(value: &impl serde::Serialize) -> Value {
 
 #[cfg(test)]
 mod tests {
+    use laravel::axum::body::Body;
     use laravel::axum::http::{HeaderMap, HeaderValue};
+    use laravel::prelude::Request;
 
-    use super::{same_origin, sole_header};
+    use super::{same_origin, sole_bearer_token, sole_header};
 
     const OWN: &str = "https://app.example";
 
@@ -543,6 +563,31 @@ mod tests {
             headers("mcp-method", &[b"ping\xff"]),
         ] {
             assert!(sole_header(&refused, "mcp-method").is_err(), "{refused:?}");
+        }
+    }
+
+    fn sent_with(authorization: &[&str]) -> Request {
+        let mut request = laravel::axum::http::Request::post("/mcp");
+        for value in authorization {
+            request = request.header("authorization", *value);
+        }
+
+        Request::from_http(request.body(Body::empty()).expect("a valid request"))
+    }
+
+    #[test]
+    fn a_token_counts_only_in_the_one_authorization_header() {
+        let one = sent_with(&["Bearer cm_1_secret"]);
+        assert_eq!(sole_bearer_token(&one), Some("cm_1_secret"));
+        assert_eq!(sole_bearer_token(&sent_with(&[])), None);
+
+        for refused in [
+            ["Bearer cm_1_secret", "Bearer cm_1_secret"],
+            ["Bearer cm_1_secret", "Bearer cm_2_other"],
+            ["Bearer cm_1_secret", "Basic YWRhOnNlY3JldA=="],
+            ["Basic YWRhOnNlY3JldA==", "Bearer cm_1_secret"],
+        ] {
+            assert_eq!(sole_bearer_token(&sent_with(&refused)), None, "{refused:?}");
         }
     }
 }

@@ -6,7 +6,8 @@ use laravel::testing::prelude::*;
 use laravel::validation::InvalidInput;
 use laravel_rust_mcp_access::{
     AREA_CLOSED, AREAS_REQUIRED, ARGUMENTS_UNREADABLE, AreaState, Areas, Expiry, ListedToken, MESSAGES, McpSettings,
-    McpToken, NewToken, OfferedArea, TOO_MANY_TOKENS, TokenLimit, USER, has_tokens, issue, revoke_all_of, tokens_of,
+    McpToken, NAME_INVISIBLE, NewToken, OfferedArea, TOO_MANY_TOKENS, TokenLimit, USER, has_tokens, issue,
+    revoke_all_of, tokens_of,
 };
 
 fn new_token(areas: &[&str]) -> NewToken {
@@ -61,8 +62,44 @@ fn every_error_is_listed_once_under_a_name_of_its_own() {
             ("mcp_access_area_closed", AREA_CLOSED),
             ("mcp_access_too_many_tokens", TOO_MANY_TOKENS),
             ("mcp_access_arguments_unreadable", ARGUMENTS_UNREADABLE),
+            ("mcp_access_name_invisible", NAME_INVISIBLE),
         ]
     );
+}
+
+#[laravel::test(app = common::create)]
+async fn a_name_is_trimmed_and_holds_nothing_invisible(_app: Application) -> laravel::Result<()> {
+    let ada = User::named("Ada").await?;
+    let named = |name: &str| NewToken {
+        name: name.to_owned(),
+        ..new_token(&["notes"])
+    };
+
+    for (name, error) in [
+        ("  ", "The name field is required."),
+        (
+            &"x".repeat(256),
+            "The name field must not be greater than 255 characters.",
+        ),
+        ("Laptop\u{7}", NAME_INVISIBLE),
+        ("Lap\u{202E}pot", NAME_INVISIBLE),
+        ("Lap\u{200B}top", NAME_INVISIBLE),
+    ] {
+        let refused = issue(&ada, named(name)).await.unwrap_err();
+        assert_eq!(
+            refused.downcast_ref::<InvalidInput>(),
+            Some(&InvalidInput::new().with("name", error).for_form("default")),
+            "{name:?}"
+        );
+    }
+    assert!(tokens_of(&ada).await?.is_empty());
+
+    // Joiners belong to emoji and to scripts such as Persian...
+    for (name, stored) in [("  Laptop ", "Laptop"), ("Family 👩\u{200D}👧", "Family 👩\u{200D}👧")] {
+        assert_eq!(issue(&ada, named(name)).await?.token.name, stored);
+    }
+
+    Ok(())
 }
 
 #[laravel::test(app = common::create)]

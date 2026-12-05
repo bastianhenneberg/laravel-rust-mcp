@@ -1,11 +1,11 @@
 use std::fmt::{self, Write};
 
-use laravel::db::Json;
+use laravel::db::{self, Json, col};
 use laravel::model::{create, model};
 use laravel::prelude::*;
 use laravel::str;
 use laravel::time::Timestamp;
-use laravel::validation::invalid;
+use laravel::validation::{Validate, invalid};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
@@ -24,6 +24,10 @@ pub const AREA_CLOSED: &str = "You have no access to this area.";
 /// The error under `name` when its holder already has as many working tokens as the [`TokenLimit`] allows. Listed in
 /// [`MESSAGES`](crate::MESSAGES).
 pub const TOO_MANY_TOKENS: &str = "There are as many tokens as allowed. Revoke one first.";
+
+/// The error under `name` when it holds control or invisible characters, which could hide in it or turn it around on
+/// the administrator's page. Listed in [`MESSAGES`](crate::MESSAGES).
+pub const NAME_INVISIBLE: &str = "The name can't contain control or invisible characters.";
 
 /// How many working tokens a holder may have at once, [`TokenLimit::DEFAULT`] unless the application [sets
 /// it](crate::McpAccessServiceProvider::max_tokens_per_holder).
@@ -271,14 +275,34 @@ impl fmt::Debug for Logged<'_> {
     }
 }
 
+/// A token's name as its holder gives it: the framework's rules, so their messages are translated like the rest. The
+/// rule's message is [`NAME_INVISIBLE`] word for word, as the attribute takes only a literal.
+#[laravel::input]
+#[derive(Debug)]
+#[validate(anyone)]
+struct TokenName {
+    #[validate(
+        required,
+        max_length(255),
+        not_regex(r"[\p{Cc}\p{Cf}&&[^\x{200C}\x{200D}]]")
+            .message("The name can't contain control or invisible characters.")
+    )]
+    name: String,
+}
+
 /// Makes `user` a token reaching `new.areas`. Prove first that whoever asks is the user, such as with their password:
 /// a token opens the account to whatever holds it.
 ///
 /// # Errors
 ///
-/// [`AREAS_REQUIRED`] or [`AREA_CLOSED`] under `areas`, [`TOO_MANY_TOKENS`] under `name`, or when the token can't be
-/// stored.
+/// Under `name` when it is empty, longer than 255 characters or holds control or invisible characters
+/// ([`NAME_INVISIBLE`]); [`AREAS_REQUIRED`] or [`AREA_CLOSED`] under `areas`, [`TOO_MANY_TOKENS`] under `name`, or
+/// when the token can't be stored.
 pub async fn issue(user: &impl McpHolder, new: NewToken) -> laravel::Result<Issued> {
+    let checked = TokenName {
+        name: new.name.trim().to_owned(),
+    };
+    checked.validate().await?;
     if new.areas.is_empty() {
         invalid!(areas => AREAS_REQUIRED);
     }
@@ -295,29 +319,42 @@ pub async fn issue(user: &impl McpHolder, new: NewToken) -> laravel::Result<Issu
     }
 
     let limit = *laravel::resolve::<TokenLimit>().await?;
-    let now = laravel::now().timestamp();
-    let working = McpToken::query()
-        .filter(McpToken::holder_type.eq(user.holder_kind()))
-        .filter(McpToken::holder_id.eq(user.mcp_holder_id()))
-        .filter(McpToken::expires_at.is_null() | McpToken::expires_at.gt(now))
-        .count()
-        .await?;
-    if working >= limit.0 {
-        invalid!(name => TOO_MANY_TOKENS);
-    }
-
     let secret = str::random(40);
-    let token = create!(McpToken {
-        holder_type: user.holder_kind(),
-        holder_id: user.mcp_holder_id(),
-        name: new.name,
-        secret_hash: sha256(&secret),
-        read_only: new.read_only,
-        areas: Json(new.areas),
-        expires_at: new
-            .expiry
-            .days()
-            .map(|days| laravel::now().plus(days.days()).timestamp()),
+    let token = db::transaction(async |_| {
+        // Requests issuing at once wait here for each other, so each counts what the others made. Every token of the
+        // holder is locked, in one order so that two requests never wait for each other. A holder without any token
+        // has nothing to lock yet, so the limit holds from their first token on...
+        db::table("mcp_tokens")
+            .filter(col("holder_type").eq(user.holder_kind()))
+            .filter(col("holder_id").eq(user.mcp_holder_id()))
+            .order_by(col("id").asc())
+            .lock_for_update()
+            .pluck::<i64>("id")
+            .await?;
+        let now = laravel::now().timestamp();
+        let working = McpToken::query()
+            .filter(McpToken::holder_type.eq(user.holder_kind()))
+            .filter(McpToken::holder_id.eq(user.mcp_holder_id()))
+            .filter(McpToken::expires_at.is_null() | McpToken::expires_at.gt(now))
+            .count()
+            .await?;
+        if working >= limit.0 {
+            invalid!(name => TOO_MANY_TOKENS);
+        }
+
+        create!(McpToken {
+            holder_type: user.holder_kind(),
+            holder_id: user.mcp_holder_id(),
+            name: checked.name,
+            secret_hash: sha256(&secret),
+            read_only: new.read_only,
+            areas: Json(new.areas),
+            expires_at: new
+                .expiry
+                .days()
+                .map(|days| laravel::now().plus(days.days()).timestamp()),
+        })
+        .await
     })
     .await?;
     // The prefix lets secret scanners recognise a leaked token...

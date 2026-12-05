@@ -4,6 +4,21 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
+## 0.1.2 – unreleased
+
+### Added
+
+- `NAME_INVISIBLE` in `MESSAGES` as `mcp_access_name_invisible`.
+
+### Security
+
+- Guessing tokens now stops: after 30 failed attempts in a minute an address gets `429` before any token is looked up, a working one included, instead of guessing on at full speed with only the failures refused.
+- A request with more than one `Authorization` header gets `401`: which one counted was the first, while a proxy in between may have read another.
+- The log names who made a change in the browser only for entries made there (`record_from_browser`). A tool with an argument `by`, called through a token, could put any name there.
+- `issue` checks the token's name as the pages show it: trimmed, not empty, at most 255 characters, without control or invisible characters (`NAME_INVISIBLE`), which could hide in it or turn it around on the administrator's page. The console's `mcp-access:issue-token` took any name.
+- The token limit holds when tokens are issued at the same moment: counting and creating run in one transaction under a lock on the holder's tokens. Before, ten requests at once took a holder from 19 tokens to 21.
+- An area's switch that can't be read keeps the area off and logs a warning, and states that aren't a map keep every area off. Before, any unreadable state opened every area and the stored value was replaced.
+
 ## 0.1.1 – 2026-12-05
 
 ### Added

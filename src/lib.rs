@@ -42,8 +42,8 @@ pub use oversight::{Asking, Described, Holder, HolderIds, McpAdministration, Own
 pub use settings::{AreaState, McpSettings};
 pub use switch::endpoint;
 pub use token::{
-    AREA_CLOSED, AREAS_REQUIRED, CONNECTED_WITHIN_MINUTES, Expiry, Issued, ListedToken, McpToken, NewToken,
-    TOO_MANY_TOKENS, TokenLimit, has_tokens, issue, revoke_all_of, tokens_of,
+    AREA_CLOSED, AREAS_REQUIRED, CONNECTED_WITHIN_MINUTES, Expiry, Issued, ListedToken, McpToken, NAME_INVISIBLE,
+    NewToken, TOO_MANY_TOKENS, TokenLimit, has_tokens, issue, revoke_all_of, tokens_of,
 };
 pub use tool::{ARGUMENTS_UNREADABLE, Called, Effect, McpRequest, Tool, Tools, arguments};
 #[cfg(feature = "ui")]
@@ -61,6 +61,7 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ("mcp_access_area_closed", AREA_CLOSED),
     ("mcp_access_too_many_tokens", TOO_MANY_TOKENS),
     ("mcp_access_arguments_unreadable", ARGUMENTS_UNREADABLE),
+    ("mcp_access_name_invisible", NAME_INVISIBLE),
 ];
 
 /// Registers the package's tables, the application's [areas](Area) and its [tools](Tool) for users of type `U`;

@@ -122,6 +122,25 @@ async fn guessing_tokens_is_slowed_down(app: Application) -> laravel::Result<()>
 }
 
 #[laravel::test(app = common::create)]
+async fn once_guessing_is_stopped_even_a_working_token_waits(app: Application) -> laravel::Result<()> {
+    app.freeze_time();
+    let ada = User::named("Ada").await?;
+    let token = ada.token(&["notes"], false).await?;
+    let id: i64 = token.split('_').nth(1).unwrap().parse()?;
+    for _ in 0..30 {
+        rpc(&app, "cm_1_guess", "ping", json!({})).await.assert_unauthorized();
+    }
+
+    rpc(&app, &token, "ping", json!({})).await.assert_status(429);
+    assert_eq!(McpToken::find_or_fail(id).await?.last_used_at, None);
+
+    app.travel(1.minutes());
+    rpc(&app, &token, "ping", json!({})).await.assert_ok();
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
 async fn a_token_whose_holder_is_gone_is_turned_away_like_a_guess(app: Application) -> laravel::Result<()> {
     let ada = User::named("Ada").await?;
     let token = ada.token(&["notes"], false).await?;
