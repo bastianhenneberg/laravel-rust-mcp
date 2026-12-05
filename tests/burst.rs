@@ -72,6 +72,27 @@ async fn guesses_sent_at_once_are_looked_up_only_as_many_at_once_as_allowed(app:
 }
 
 #[laravel::test(app = common::create)]
+async fn guesses_trickling_in_a_few_at_a_time_stay_within_the_limit_over_time(app: Application) -> laravel::Result<()> {
+    app.freeze_time();
+    let lookups = count_lookups();
+    let guesses = (0..5).map(|n| format!("cm_1_wrong{n}")).collect::<Vec<_>>();
+
+    // Five at once every two seconds for two minutes: the limit gives one attempt back every two seconds, so what
+    // slips in together must be made up for by waiting, or 300 would be looked up...
+    for _ in 0..60 {
+        task::map(guesses.clone(), 5, async |plain: String| {
+            Ok::<_, laravel::Error>(ping(&app, &plain).await)
+        })
+        .await?;
+        app.travel(2.seconds());
+    }
+    let looked_up = lookups.load(Ordering::SeqCst);
+    assert!(looked_up <= 30 + 60 + 5, "{looked_up}");
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
 async fn working_tokens_sent_at_once_from_one_address_all_get_in(app: Application) -> laravel::Result<()> {
     let mut tokens = Vec::new();
     for n in 0..9 {

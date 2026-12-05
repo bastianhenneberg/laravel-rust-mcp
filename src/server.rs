@@ -312,11 +312,24 @@ async fn authenticate<U: McpHolder>(request: &Request) -> laravel::Result<Option
         place.give_back().await;
     } else {
         place.keep();
-        // Counted only within the limit, so that an address waits a minute at most...
-        drop(rate_limit::attempt(&failures, failure_limit).await?);
+        // Every failure counts, also past the limit: guesses that slipped in together make the address wait longer, so
+        // that over time no more than the limit are looked up...
+        if let Err(error) = rate_limit::hit(&failures, failure_limit).await {
+            return Err(crowded(error, &failures).await);
+        }
     }
 
     Ok(found)
+}
+
+/// `429` for a count that kept changing under this request, as many others from the address changed it at once; the
+/// error of a cache that doesn't answer stays an error.
+async fn crowded(error: laravel::Error, key: &str) -> laravel::Error {
+    if cache::has(key).await.is_ok() {
+        laravel::abort(429).with_header("retry-after", "1")
+    } else {
+        error
+    }
 }
 
 async fn working<U: McpHolder>(plain: &str) -> laravel::Result<Option<(McpToken, U)>> {
@@ -366,8 +379,7 @@ impl LookupPlace {
         match Bucket::new(key, Limit::per_minute(limit)).attempt().await {
             Ok(Ok((_, place))) => Ok(Self(Some(place))),
             Ok(Err(full)) => Err(full.into()),
-            Err(_) if cache::has(key).await.is_ok() => Err(laravel::abort(429).with_header("retry-after", "1")),
-            Err(error) => Err(error),
+            Err(error) => Err(crowded(error, key).await),
         }
     }
 
