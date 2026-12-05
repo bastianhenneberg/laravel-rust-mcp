@@ -84,6 +84,13 @@ async fn a_name_is_trimmed_and_holds_nothing_invisible(_app: Application) -> lar
         ("Laptop\u{7}", NAME_INVISIBLE),
         ("Lap\u{202E}pot", NAME_INVISIBLE),
         ("Lap\u{200B}top", NAME_INVISIBLE),
+        ("line\u{2028}break", NAME_INVISIBLE),
+        ("para\u{2029}graph", NAME_INVISIBLE),
+        ("\u{115F}", NAME_INVISIBLE),
+        ("\u{1160}", NAME_INVISIBLE),
+        ("\u{3164}", NAME_INVISIBLE),
+        ("\u{FFA0}", NAME_INVISIBLE),
+        ("\u{2800}", NAME_INVISIBLE),
     ] {
         let refused = issue(&ada, named(name)).await.unwrap_err();
         assert_eq!(

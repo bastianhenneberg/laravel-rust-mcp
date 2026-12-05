@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::fmt;
 
 use laravel::feature::{self, flag};
 use laravel::prelude::Enum;
@@ -52,17 +53,29 @@ impl Default for McpSettings {
 impl McpSettings {
     /// The switches as stored; read from the store once per request however often asked.
     ///
-    /// A state this version doesn't know, such as one a newer version or a hand wrote, switches its area off, and
-    /// states stored as anything but a map switch every area off, each with a warning in the log: a switch nobody can
-    /// read is no reason to open an area. The stored value stays as it is until the settings are saved.
+    /// A state this version doesn't know, such as one a newer version or a hand wrote, switches its area off. States
+    /// stored as anything but a map, switched off as a flag (`false`) or not stored as JSON at all switch every area
+    /// off. Each comes with a warning in the log: a switch nobody can read is no reason to open an area. The stored
+    /// value stays as it is until the settings are saved. Only where no states were ever stored, every area is on.
     ///
     /// # Errors
     ///
     /// When the feature store can't be read.
     pub async fn current() -> laravel::Result<Self> {
-        let areas = match feature::value(area_states).await? {
-            Some(stored) => readable(stored, &*laravel::resolve::<Areas>().await?),
-            None => BTreeMap::new(),
+        let declared = laravel::resolve::<Areas>().await?;
+        let areas = match feature::value(area_states).await {
+            Ok(Some(stored)) => readable(stored, &declared),
+            Ok(None) => {
+                tracing::warn!(
+                    "The MCP areas' switches are switched off as a flag, so every area is off until they are saved."
+                );
+                all_off(&declared)
+            }
+            Err(error) if error.is::<Unreadable>() => {
+                tracing::warn!("The MCP areas' switches can't be read, so every area is off until they are saved.");
+                all_off(&declared)
+            }
+            Err(error) => return Err(error),
         };
 
         Ok(Self {
@@ -83,7 +96,8 @@ impl McpSettings {
             feature::deactivate(endpoint).await?;
         }
 
-        feature::activate_with(area_states, serde_json::to_value(self.areas)?).await
+        feature::activate_with(area_states, serde_json::to_value(self.areas)?).await?;
+        feature::activate(areas_stored).await
     }
 
     /// The state of `area`.
@@ -103,10 +117,7 @@ impl McpSettings {
 fn readable(stored: Value, declared: &Areas) -> BTreeMap<String, AreaState> {
     let Value::Object(states) = stored else {
         tracing::warn!(%stored, "The MCP areas' switches can't be read, so every area is off until they are saved.");
-        return declared
-            .iter()
-            .map(|area| (area.name.to_owned(), AreaState::Off))
-            .collect();
+        return all_off(declared);
     };
 
     states
@@ -121,13 +132,40 @@ fn readable(stored: Value, declared: &Areas) -> BTreeMap<String, AreaState> {
         .collect()
 }
 
-// Kept as plain JSON: a value of the type the states have would be one the store throws away when it can't read it,
-// and replaces by this, which opens every area...
+fn all_off(declared: &Areas) -> BTreeMap<String, AreaState> {
+    declared
+        .iter()
+        .map(|area| (area.name.to_owned(), AreaState::Off))
+        .collect()
+}
+
+/// The states were stored once, but the store can't hand them over now: they aren't JSON, or they are gone.
+#[derive(Debug)]
+struct Unreadable;
+
+impl fmt::Display for Unreadable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("The MCP areas' switches were stored once, but can't be read now.")
+    }
+}
+
+impl std::error::Error for Unreadable {}
+
+// Kept as plain JSON, so that any JSON reaches `readable`. The store asks this for states it doesn't have, and for
+// states it can't read as JSON, and stores what it returns in their place: only where none were ever stored does it
+// open every area. Otherwise it refuses, which leaves the stored value as it is...
 #[flag(name = "mcp-access_areas")]
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "a flag with a value is `Some(value)`, `None` would mean off"
-)]
-fn area_states() -> Option<Value> {
-    Some(Value::Object(serde_json::Map::new()))
+async fn area_states() -> laravel::Result<Option<Value>> {
+    if feature::active(areas_stored).await? {
+        return Err(laravel::Error::new(500, Unreadable));
+    }
+
+    feature::activate(areas_stored).await?;
+    Ok(Some(Value::Object(serde_json::Map::new())))
+}
+
+/// Whether area states were stored once, so that states the store can't read are told apart from none at all.
+#[flag(name = "mcp-access_areas_stored")]
+fn areas_stored() -> bool {
+    false
 }

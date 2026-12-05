@@ -154,6 +154,20 @@ async fn a_switch_nobody_can_read_closes_its_area_and_stays_stored(app: Applicat
     assert_eq!(states().await, [r#""notes": "off""#, r#""admin": "off""#]);
     assert_eq!(stored_areas().await?.as_deref(), Some(r#"["notes"]"#));
 
+    // ...as do states switched off as a flag, states that aren't JSON at all, and states that are gone...
+    store_areas("false").await?;
+    assert_eq!(states().await, [r#""notes": "off""#, r#""admin": "off""#]);
+    assert_eq!(stored_areas().await?.as_deref(), Some("false"));
+    store_areas("kaputt").await?;
+    assert_eq!(states().await, [r#""notes": "off""#, r#""admin": "off""#]);
+    assert_eq!(stored_areas().await?.as_deref(), Some("kaputt"));
+    laravel::db::table("features")
+        .filter(laravel::db::col("name").eq("mcp-access_areas"))
+        .delete()
+        .await?;
+    assert_eq!(states().await, [r#""notes": "off""#, r#""admin": "off""#]);
+    assert_eq!(stored_areas().await?, None);
+
     // ...until whoever looks after MCP saves them again...
     app.put("/admin/mcp/settings")
         .header("accept", "application/json")
@@ -178,4 +192,34 @@ fn the_menu_names_the_pages_where_they_are_mounted(_app: Application) {
     assert_eq!(items[2].0, "mcp-access.settings.title");
     assert!(items[2].1.ends_with("/admin/mcp/settings"), "{}", items[2].1);
     assert!(menu().iter().all(|item| item.flag == "mcp-access"));
+}
+
+#[laravel::test(app = stored_in_the_database)]
+async fn switches_from_an_earlier_version_close_too_once_they_are_saved(app: Application) -> laravel::Result<()> {
+    let ada = admin().await?;
+    let settings = || {
+        app.get("/admin/mcp/settings")
+            .header("accept", "application/json")
+            .acting_as(&ada)
+    };
+    // An earlier version stored the states without noting that it did...
+    settings().await.assert_ok();
+    laravel::db::table("features")
+        .filter(laravel::db::col("name").eq("mcp-access_areas_stored"))
+        .delete()
+        .await?;
+    app.put("/admin/mcp/settings")
+        .header("accept", "application/json")
+        .acting_as(&ada)
+        .json(json!({ "enabled": true, "areas": { "notes": "on", "admin": "on" } }))
+        .await
+        .assert_ok();
+
+    store_areas("kaputt").await?;
+    let page = settings().await.assert_ok().json();
+    assert_eq!(page["areas"][0]["state"], "off");
+    assert_eq!(page["areas"][1]["state"], "off");
+    assert_eq!(stored_areas().await?.as_deref(), Some("kaputt"));
+
+    Ok(())
 }

@@ -25,8 +25,11 @@ pub const AREA_CLOSED: &str = "You have no access to this area.";
 /// [`MESSAGES`](crate::MESSAGES).
 pub const TOO_MANY_TOKENS: &str = "There are as many tokens as allowed. Revoke one first.";
 
-/// The error under `name` when it holds control or invisible characters, which could hide in it or turn it around on
-/// the administrator's page. Listed in [`MESSAGES`](crate::MESSAGES).
+/// The error under `name` when it holds control, invisible or blank-looking characters. Listed in
+/// [`MESSAGES`](crate::MESSAGES).
+///
+/// Control and invisible characters could hide in a name or turn it around on the administrator's page; line separators
+/// and characters that show as blank make it look empty or like another one.
 pub const NAME_INVISIBLE: &str = "The name can't contain control or invisible characters.";
 
 /// How many working tokens a holder may have at once, [`TokenLimit::DEFAULT`] unless the application [sets
@@ -284,7 +287,7 @@ struct TokenName {
     #[validate(
         required,
         max_length(255),
-        not_regex(r"[\p{Cc}\p{Cf}&&[^\x{200C}\x{200D}]]")
+        not_regex(r"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\x{115F}\x{1160}\x{3164}\x{FFA0}\x{2800}&&[^\x{200C}\x{200D}]]")
             .message("The name can't contain control or invisible characters.")
     )]
     name: String,
