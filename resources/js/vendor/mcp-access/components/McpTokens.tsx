@@ -39,7 +39,7 @@ export interface McpToken {
     name: string;
     areas: Pick<Area, 'name' | 'label'>[];
     /** Given every ability, so every area its account may reach, also one added later. */
-    every_area: boolean;
+    every_area?: boolean;
     access: Access;
     created_at: string;
     last_used_at: string | null;
