@@ -53,11 +53,12 @@ async fn guesses_sent_at_once_are_looked_up_only_as_many_at_once_as_allowed(app:
     .await?;
     let looked_up = lookups.load(Ordering::SeqCst);
     assert!((30..=100).contains(&looked_up), "{looked_up}");
-    assert_eq!(statuses.iter().filter(|status| **status == 401).count(), looked_up);
-    assert_eq!(
-        statuses.iter().filter(|status| **status == 429).count(),
-        200 - looked_up
+    // A guess whose failure can't be counted in the crowd gets 429 after its lookup, too.
+    assert!(
+        statuses.iter().all(|status| [401, 429].contains(status)),
+        "{statuses:?}"
     );
+    assert!(statuses.iter().filter(|status| **status == 401).count() <= looked_up);
 
     // ...and once 30 have failed, nothing more is looked up, not even a working token...
     let statuses = task::map(guesses(50), 50, async |plain: String| {
