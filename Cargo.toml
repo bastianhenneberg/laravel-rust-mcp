@@ -63,10 +63,6 @@ tracing = "0.1"
 # same routes answer JSON.
 ui = ["laravel-rust/inertia"]
 
-# Until the API tokens' next release is on crates.io, the commit of it this release is built against.
-[patch.crates-io]
-laravel-rust-api-tokens = { git = "https://github.com/bastianhenneberg/laravel-rust-api-tokens", rev = "ac23c4736d502f3dc627a7c1eef2065158b2ac3a" }
-
 [dev-dependencies]
 laravel-rust = { version = "0.2.0", default-features = false, features = ["database", "database-postgres"] }
 schemars = "1.2"
