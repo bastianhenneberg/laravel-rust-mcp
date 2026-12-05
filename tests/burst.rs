@@ -91,6 +91,30 @@ async fn working_tokens_sent_at_once_from_one_address_all_get_in(app: Applicatio
     Ok(())
 }
 
+#[laravel::test(app = common::create)]
+async fn more_working_tokens_at_once_than_allowed_wait_rather_than_fail(app: Application) -> laravel::Result<()> {
+    let mut tokens = Vec::new();
+    for n in 0..67 {
+        let user = User::named(&format!("User {n}")).await?;
+        for _ in 0..3 {
+            tokens.push(user.token(&["notes"], false).await?);
+        }
+    }
+
+    // So many at once that the places keep changing under each other: those that get none are told to wait...
+    let statuses = task::map(tokens, 201, async |plain: String| {
+        Ok::<_, laravel::Error>(ping(&app, &plain).await)
+    })
+    .await?;
+    assert!(
+        statuses.iter().all(|status| [200, 429].contains(status)),
+        "{statuses:?}"
+    );
+    assert!(statuses.iter().filter(|status| **status == 200).count() >= 100);
+
+    Ok(())
+}
+
 fn one_lookup_at_once() -> Application {
     common::configure_with(|provider| provider.administered_by(Overseers).max_lookups_at_once(1)).create()
 }

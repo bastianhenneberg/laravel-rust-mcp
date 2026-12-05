@@ -63,7 +63,12 @@ impl McpSettings {
     /// When the feature store can't be read.
     pub async fn current() -> laravel::Result<Self> {
         let declared = laravel::resolve::<Areas>().await?;
-        let areas = match feature::value(area_states).await {
+        let stored = feature::value(area_states).await;
+        if stored.is_ok() && !feature::active(areas_stored).await? {
+            // States an earlier version stored without noting it...
+            feature::activate(areas_stored).await?;
+        }
+        let areas = match stored {
             Ok(Some(stored)) => readable(stored, &declared),
             Ok(None) => {
                 tracing::warn!(
@@ -71,7 +76,7 @@ impl McpSettings {
                 );
                 all_off(&declared)
             }
-            Err(error) if error.is::<Unreadable>() => {
+            Err(error) if is_unreadable(&error) => {
                 tracing::warn!("The MCP areas' switches can't be read, so every area is off until they are saved.");
                 all_off(&declared)
             }
@@ -96,8 +101,7 @@ impl McpSettings {
             feature::deactivate(endpoint).await?;
         }
 
-        feature::activate_with(area_states, serde_json::to_value(self.areas)?).await?;
-        feature::activate(areas_stored).await
+        feature::activate_with(area_states, serde_json::to_value(self.areas)?).await
     }
 
     /// The state of `area`.
@@ -137,6 +141,11 @@ fn all_off(declared: &Areas) -> BTreeMap<String, AreaState> {
         .iter()
         .map(|area| (area.name.to_owned(), AreaState::Off))
         .collect()
+}
+
+/// Whether `error` is the one of states that were stored once but can't be read now.
+pub(crate) fn is_unreadable(error: &laravel::Error) -> bool {
+    error.is::<Unreadable>()
 }
 
 /// The states were stored once, but the store can't hand them over now: they aren't JSON, or they are gone.

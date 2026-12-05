@@ -194,32 +194,60 @@ fn the_menu_names_the_pages_where_they_are_mounted(_app: Application) {
     assert!(menu().iter().all(|item| item.flag == "mcp-access"));
 }
 
+async fn listed_tools(app: &Application, token: &str) -> Vec<String> {
+    let meta = json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": {},
+    });
+    app.post("/mcp")
+        .header("authorization", format!("Bearer {token}"))
+        .header("mcp-protocol-version", "2026-07-28")
+        .header("mcp-method", "tools/list")
+        .json(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": { "_meta": meta } }))
+        .await
+        .assert_ok()
+        .json()["result"]["tools"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|tool| tool["name"].as_str().map(str::to_owned))
+        .collect()
+}
+
 #[laravel::test(app = stored_in_the_database)]
-async fn switches_from_an_earlier_version_close_too_once_they_are_saved(app: Application) -> laravel::Result<()> {
+async fn switches_an_earlier_version_stored_close_once_they_cant_be_read(app: Application) -> laravel::Result<()> {
     let ada = admin().await?;
+    let token = ada.token(&["notes", "admin"], false).await?;
     let settings = || {
         app.get("/admin/mcp/settings")
             .header("accept", "application/json")
             .acting_as(&ada)
     };
-    // An earlier version stored the states without noting that it did...
+    // An earlier version stored the states without noting that it did, and the first request since reads them...
     settings().await.assert_ok();
     laravel::db::table("features")
         .filter(laravel::db::col("name").eq("mcp-access_areas_stored"))
         .delete()
         .await?;
-    app.put("/admin/mcp/settings")
-        .header("accept", "application/json")
-        .acting_as(&ada)
-        .json(json!({ "enabled": true, "areas": { "notes": "on", "admin": "on" } }))
-        .await
-        .assert_ok();
+    store_areas(r#"{"notes":"on","admin":"on"}"#).await?;
+    assert!(listed_tools(&app, &token).await.contains(&"notes_add".to_owned()));
 
+    // ...so states that can't be read later close every area, on the page and for tokens...
     store_areas("kaputt").await?;
     let page = settings().await.assert_ok().json();
     assert_eq!(page["areas"][0]["state"], "off");
     assert_eq!(page["areas"][1]["state"], "off");
+    assert_eq!(listed_tools(&app, &token).await, Vec::<String>::new());
     assert_eq!(stored_areas().await?.as_deref(), Some("kaputt"));
+
+    // ...as do states that are gone.
+    laravel::db::table("features")
+        .filter(laravel::db::col("name").eq("mcp-access_areas"))
+        .delete()
+        .await?;
+    assert_eq!(listed_tools(&app, &token).await, Vec::<String>::new());
+    assert_eq!(settings().await.assert_ok().json()["areas"][0]["state"], "off");
+    assert_eq!(stored_areas().await?, None);
 
     Ok(())
 }

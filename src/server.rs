@@ -7,11 +7,12 @@ use laravel::axum::body::Body;
 use laravel::axum::http::HeaderMap;
 use laravel::axum::http::header::AUTHORIZATION;
 use laravel::axum::http::request::Parts;
+use laravel::cache;
 use laravel::context::Context;
 use laravel::db;
 use laravel::feature;
 use laravel::prelude::*;
-use laravel::rate_limit::{self, Limit, TooManyAttempts};
+use laravel::rate_limit::{self, Limit};
 use laravel::task;
 use laravel::validation::InvalidInput;
 use laravel_cache::rate_limit::Bucket;
@@ -23,7 +24,7 @@ use serde_json::{Map, Value};
 
 use crate::area::{Areas, McpHolder};
 use crate::audit::{self, Outcome, SecretFields};
-use crate::settings::{AreaState, McpSettings};
+use crate::settings::{self, AreaState, McpSettings};
 use crate::token::{Client, McpToken};
 use crate::tool::{McpRequest, Tool, Tools};
 
@@ -67,7 +68,12 @@ pub(crate) async fn serve<U: McpHolder + 'static>(
     token.mark_used(client(&request, message.as_ref())).await?;
     // Only for a real token: one query reads every switch, the areas' among them, and stores the defaults of those
     // never set. A request without a token reads the endpoint's own switch alone...
-    feature::all().await?;
+    // ...and switches nobody can read close their areas below, rather than failing the request...
+    if let Err(error) = feature::all().await
+        && !settings::is_unreadable(&error)
+    {
+        return Err(error);
+    }
     let settings = McpSettings::current().await?;
 
     let session = Session {
@@ -299,11 +305,11 @@ async fn authenticate<U: McpHolder>(request: &Request) -> laravel::Result<Option
     let failures = format!("mcp-auth:{address}");
     let failure_limit = Limit::per_minute(FAILED_ATTEMPTS);
     rate_limit::check(&failures, failure_limit).await??;
-    let place = LookupPlace::take(&format!("mcp-auth-lookups:{address}")).await??;
+    let place = LookupPlace::take(&format!("mcp-auth-lookups:{address}")).await?;
 
     let found = working::<U>(plain).await?;
     if found.is_some() {
-        place.give_back().await?;
+        place.give_back().await;
     } else {
         place.keep();
         // Counted only within the limit, so that an address waits a minute at most...
@@ -350,22 +356,32 @@ impl Default for LookupLimit {
 struct LookupPlace(Option<Bucket>);
 
 impl LookupPlace {
-    async fn take(key: &str) -> laravel::Result<Result<Self, TooManyAttempts>> {
+    /// # Errors
+    ///
+    /// `429` with `Retry-After` when the address has no place left, or when so many lookups take and give back
+    /// places at once that the limit keeps changing under this one: the address is crowded either way. Other errors
+    /// of the cache, such as when it can't be reached, stay errors.
+    async fn take(key: &str) -> laravel::Result<Self> {
         let LookupLimit(limit) = *laravel::resolve::<LookupLimit>().await?;
-        Ok(Bucket::new(key, Limit::per_minute(limit))
-            .attempt()
-            .await?
-            .map(|(_, place)| Self(Some(place))))
+        match Bucket::new(key, Limit::per_minute(limit)).attempt().await {
+            Ok(Ok((_, place))) => Ok(Self(Some(place))),
+            Ok(Err(full)) => Err(full.into()),
+            Err(_) if cache::has(key).await.is_ok() => Err(laravel::abort(429).with_header("retry-after", "1")),
+            Err(error) => Err(error),
+        }
     }
 
     fn keep(mut self) {
         self.0 = None;
     }
 
-    async fn give_back(mut self) -> laravel::Result<()> {
-        match self.0.take() {
-            Some(place) => place.give_back().await,
-            None => Ok(()),
+    /// Gives the place back, or leaves it to come back in time when the cache doesn't take it: the lookup is done, and
+    /// its answer shouldn't depend on that.
+    async fn give_back(mut self) {
+        if let Some(place) = self.0.take()
+            && let Err(error) = place.give_back().await
+        {
+            tracing::warn!(%error, "An MCP request's place among the lookups comes back only in time.");
         }
     }
 }
@@ -375,7 +391,10 @@ impl Drop for LookupPlace {
     fn drop(&mut self) {
         if let Some(place) = self.0.take()
             && Context::current().is_some()
-            && let Err(error) = task::background(async move { place.give_back().await })
+            && let Err(error) = task::background(async move {
+                LookupPlace(Some(place)).give_back().await;
+                Ok(())
+            })
         {
             tracing::warn!(%error, "A dropped MCP request's place among the lookups comes back only in time.");
         }
