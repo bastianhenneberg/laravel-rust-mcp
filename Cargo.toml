@@ -33,6 +33,11 @@ ignored-paths = ["database/migrations/*.rs", "tests/migrations/*.rs"]
 
 [dependencies]
 laravel-rust = { version = "0.2.0", default-features = false, features = ["database"] }
+# The framework's rate limiter, whose `Bucket` takes an attempt and gives it back: the endpoint counts a token before it
+# is looked up and returns the place when it works, which `laravel::rate_limit` alone can't. Not a crate more: it comes
+# with the framework, which re-exports it in part (MIT, laravel/rust-framework). Renamed, as the framework does,
+# because its library is called `laravel` too; the same requirement as `laravel-rust`, so it is the framework's own copy.
+laravel_cache = { package = "laravel-rust-cache", version = "0.2.0", default-features = false }
 # The official Rust SDK of the Model Context Protocol (Apache-2.0), for its message types only: the server is the
 # framework's route, so none of rmcp's transports or runtime come along.
 rmcp = { version = "3.12", default-features = false }

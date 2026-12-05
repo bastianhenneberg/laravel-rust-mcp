@@ -5,6 +5,7 @@ use std::net::Ipv4Addr;
 use common::{Note, User};
 use laravel::feature;
 use laravel::model::{create, update};
+use laravel::rate_limit::{self, Limit};
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use laravel_rust_mcp_access::{AreaState, McpAction, McpSettings, McpToken, Outcome, prune};
@@ -142,14 +143,23 @@ async fn once_guessing_is_stopped_even_a_working_token_waits(app: Application) -
     rpc(&app, &token, "ping", json!({}))
         .await
         .assert_status(429)
-        .assert_header("retry-after", "60");
+        .assert_header("retry-after", "2");
     assert_eq!(McpToken::find_or_fail(id).await?.last_used_at, None);
+    // The limit is the framework's own, kept where `laravel::rate_limit` keeps it...
+    let limit = Limit::per_minute(30);
+    rate_limit::check("mcp-auth:127.0.0.1", limit).await?.unwrap_err();
 
-    // The minute counts from the first failure...
-    app.travel(59.seconds());
+    // ...and it gives an attempt back every two seconds...
+    app.travel(1.seconds());
     rpc(&app, &token, "ping", json!({})).await.assert_status(429);
-    app.travel(2.seconds());
+    app.travel(1.seconds());
     rpc(&app, &token, "ping", json!({})).await.assert_ok();
+    rpc(&app, "cm_1_guess", "ping", json!({})).await.assert_unauthorized();
+    rpc(&app, "cm_1_guess", "ping", json!({})).await.assert_status(429);
+
+    // ...in the store `laravel::cache` uses, not a second one of its own.
+    laravel::cache::flush().await?;
+    rpc(&app, "cm_1_guess", "ping", json!({})).await.assert_unauthorized();
 
     Ok(())
 }

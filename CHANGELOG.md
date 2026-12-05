@@ -12,7 +12,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Security
 
-- Guessing tokens now stops, also when the guesses arrive at once: each attempt is counted before its token is looked up, and after 30 failed attempts in a minute an address gets `429` with `Retry-After: 60` without a lookup, a working token included. Before, every guess was looked up and only the failures past the limit were refused. The minute is now a fixed one, starting with an address's first token (see Limitations in the README).
+- Failed tokens sent at once no longer pass the limit of 30 a minute per address. Every token now takes its place in the limit before it is looked up and gives it back when it works, so over the limit nothing is looked up and a working token sent among a burst of guesses gets `429` too. This needs the framework's `laravel-rust-cache` as a direct dependency, for its `Bucket` that gives an attempt back; it is the framework's own copy (see Limitations in the README).
 - A request with more than one `Authorization` header gets `401`: which one counted was the first, while a proxy in between may have read another.
 - The log names who made a change in the browser only for entries made there (`record_from_browser`). A tool with an argument `by`, called through a token, could put any name there.
 - `issue` checks the token's name as the pages show it: trimmed, not empty, at most 255 characters, without control or invisible characters (`NAME_INVISIBLE`), which could hide in it or turn it around on the administrator's page. The console's `mcp-access:issue-token` took any name.
