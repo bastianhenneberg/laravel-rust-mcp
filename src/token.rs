@@ -26,9 +26,6 @@ pub const WRITE_CLOSED: &str = "You may only give a token read access.";
 /// "connected" means a client used it this recently.
 pub const CONNECTED_WITHIN_MINUTES: i64 = 10;
 
-/// How the API tokens store a token given every ability, so every area, also one declared later.
-const EVERY_ABILITY: &str = "*";
-
 /// The longest client name kept, in characters.
 const LONGEST_CLIENT: usize = 255;
 
@@ -277,7 +274,7 @@ impl ListedToken {
             expired: token.is_expired(),
             connected: is_connected(&token),
             access: access_of(&token),
-            every_area: token.abilities.0.iter().any(|held| held == EVERY_ABILITY),
+            every_area: token.has_every_ability(),
             areas: areas
                 .iter()
                 .filter(|area| token.abilities.0.iter().any(|held| held == area.name))
