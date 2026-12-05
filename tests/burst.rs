@@ -38,7 +38,16 @@ fn count_lookups() -> Arc<AtomicUsize> {
     lookups
 }
 
-#[laravel::test(app = common::create)]
+/// How many tokens the crowds below may have looked up at once. Above the 30 failures a minute, so that both limits
+/// show, but well below the default of 100: the test's database has a single connection, so a crowd waits for its
+/// queries one after another, and a crowd of hundreds ran into the application's timeout on slow machines.
+const LOOKUPS_AT_ONCE: u32 = 40;
+
+fn few_lookups_at_once() -> Application {
+    common::configure_with(|provider| provider.administered_by(Overseers).max_lookups_at_once(LOOKUPS_AT_ONCE)).create()
+}
+
+#[laravel::test(app = few_lookups_at_once)]
 async fn guesses_sent_at_once_are_looked_up_only_as_many_at_once_as_allowed(app: Application) -> laravel::Result<()> {
     app.freeze_time();
     let token = User::named("Ada").await?.token(&["notes"], false).await?;
@@ -46,13 +55,13 @@ async fn guesses_sent_at_once_are_looked_up_only_as_many_at_once_as_allowed(app:
     let lookups = count_lookups();
     let guesses = |count: usize| (0..count).map(|n| format!("cm_{id}_wrong{n}")).collect::<Vec<_>>();
 
-    // A guess keeps its place among the lookups, so no more than 100 are looked up, and those over it get 429...
-    let statuses = task::map(guesses(200), 200, async |plain: String| {
+    // A guess keeps its place among the lookups, so no more than allowed are looked up, and those over it get 429...
+    let statuses = task::map(guesses(80), 80, async |plain: String| {
         Ok::<_, laravel::Error>(ping(&app, &plain).await)
     })
     .await?;
     let looked_up = lookups.load(Ordering::SeqCst);
-    assert!((30..=100).contains(&looked_up), "{looked_up}");
+    assert!((30..=LOOKUPS_AT_ONCE as usize).contains(&looked_up), "{looked_up}");
     // A guess whose failure can't be counted in the crowd gets 429 after its lookup, too.
     assert!(
         statuses.iter().all(|status| [401, 429].contains(status)),
@@ -61,7 +70,7 @@ async fn guesses_sent_at_once_are_looked_up_only_as_many_at_once_as_allowed(app:
     assert!(statuses.iter().filter(|status| **status == 401).count() <= looked_up);
 
     // ...and once 30 have failed, nothing more is looked up, not even a working token...
-    let statuses = task::map(guesses(50), 50, async |plain: String| {
+    let statuses = task::map(guesses(20), 20, async |plain: String| {
         Ok::<_, laravel::Error>(ping(&app, &plain).await)
     })
     .await?;
@@ -113,24 +122,24 @@ async fn working_tokens_sent_at_once_from_one_address_all_get_in(app: Applicatio
     Ok(())
 }
 
-#[laravel::test(app = common::create)]
+#[laravel::test(app = few_lookups_at_once)]
 async fn more_working_tokens_at_once_than_allowed_wait_rather_than_fail(app: Application) -> laravel::Result<()> {
     let mut tokens = Vec::new();
-    for n in 0..67 {
+    for n in 0..27 {
         let user = User::named(&format!("User {n}")).await?;
         for _ in 0..3 {
             tokens.push(user.token(&["notes"], false).await?);
         }
     }
 
-    // So many at once that the places keep changing under each other: those that get none are told to wait, never an
-    // error. A slow machine may let some run into the test application's timeout (503) instead...
-    let statuses = task::map(tokens, 201, async |plain: String| {
+    // Twice as many at once as allowed, so that the places keep changing under each other: those that get none are
+    // told to wait, never an error...
+    let statuses = task::map(tokens, 81, async |plain: String| {
         Ok::<_, laravel::Error>(ping(&app, &plain).await)
     })
     .await?;
     assert!(
-        statuses.iter().all(|status| [200, 429, 503].contains(status)),
+        statuses.iter().all(|status| [200, 429].contains(status)),
         "{statuses:?}"
     );
 
