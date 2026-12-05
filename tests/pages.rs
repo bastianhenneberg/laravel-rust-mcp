@@ -6,10 +6,11 @@ mod common;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use common::User;
+use common::{Area, User};
 use laravel::model::update;
 use laravel::testing::prelude::*;
-use laravel_rust_mcp_access::{AreaState, McpSettings, McpToken, assert_ui_current};
+use laravel_rust_api_tokens::ApiToken;
+use laravel_rust_mcp_access::{Access, AreaState, McpSettings, assert_ui_current};
 
 #[laravel::test(app = common::create)]
 async fn the_page_shows_the_switches(app: Application) -> laravel::Result<()> {
@@ -51,7 +52,7 @@ async fn switching_on_the_page_leads_back_to_it_with_a_toast(app: Application) -
             json!({ "type": "success", "message": "mcp-access.settings.saved" }),
         );
 
-    assert_eq!(McpSettings::current().await?.areas.get("admin"), Some(&AreaState::Off));
+    assert_eq!(McpSettings::current().await?.state(Area::Admin), AreaState::Off);
 
     Ok(())
 }
@@ -61,7 +62,7 @@ async fn the_token_pages_render_in_the_browser(app: Application) -> laravel::Res
     let mut olga = User::named("Olga").await?;
     update!(olga { is_admin: true }).await?;
     let ada = User::named("Ada").await?;
-    ada.token(&["notes"], false).await?;
+    ada.token(&[Area::Notes], Access::ReadWrite).await?;
 
     app.get("/oversight/mcp/tokens")
         .acting_as(&olga)
@@ -88,9 +89,9 @@ async fn revoking_in_the_browser_leads_back_with_a_toast(app: Application) -> la
     let mut olga = User::named("Olga").await?;
     update!(olga { is_admin: true }).await?;
     let ada = User::named("Ada").await?;
-    ada.token(&["notes"], false).await?;
-    ada.token(&["notes"], false).await?;
-    let first = McpToken::query().order_by(McpToken::id.asc()).first_or_fail().await?;
+    ada.token(&[Area::Notes], Access::ReadWrite).await?;
+    ada.token(&[Area::Notes], Access::ReadWrite).await?;
+    let first = ApiToken::query().order_by(ApiToken::id.asc()).first_or_fail().await?;
 
     app.delete(format!("/oversight/mcp/tokens/{}", first.id))
         .acting_as(&olga)

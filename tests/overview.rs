@@ -2,15 +2,14 @@
 
 mod common;
 
-use common::User;
+use common::{Area, User};
 use laravel::db::Json;
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use laravel::time::civil::Date;
+use laravel_rust_api_tokens::{ApiToken, USER};
 use laravel_rust_mcp_access::oversight::actions::{self, ActionFilter};
-use laravel_rust_mcp_access::{
-    ListedAction, McpAction, McpToken, Outcome, OwnTokens, Source, USER, Visible, record_from_browser,
-};
+use laravel_rust_mcp_access::{Access, ListedAction, McpAction, Outcome, OwnTokens, Visible, record_from_browser};
 use serde_json::Value;
 
 async fn admin(name: &str) -> laravel::Result<User> {
@@ -22,27 +21,26 @@ async fn admin(name: &str) -> laravel::Result<User> {
 
 /// `user` with one more token, returning its id.
 async fn token_of(user: &User) -> laravel::Result<i64> {
-    user.token(&["notes"], false).await?;
+    user.token(&[Area::Notes], Access::ReadWrite).await?;
 
-    McpToken::query()
-        .filter(McpToken::holder_id.eq(user.id))
-        .order_by(McpToken::id.desc())
+    ApiToken::query()
+        .filter(ApiToken::holder_id.eq(user.id))
+        .order_by(ApiToken::id.desc())
         .first_or_fail()
         .await
         .map(|token| token.id)
 }
 
-async fn logged(user: &User, source: Source, arguments: Value) -> laravel::Result<McpAction> {
+/// A call of `user`'s token "Laptop", since revoked.
+async fn logged(user: &User, arguments: Value) -> laravel::Result<McpAction> {
     create!(McpAction {
         holder_type: USER.to_owned(),
         holder_id: user.id,
         holder_name: user.name.clone(),
-        token_id: None::<i64>,
-        token_name: "Laptop".to_owned(),
+        token_name: Some("Laptop".to_owned()),
         tool: "notes_add".to_owned(),
         arguments: Json(arguments),
         outcome: Outcome::Done,
-        source,
         created_at: laravel::now().timestamp(),
     })
     .await
@@ -117,7 +115,7 @@ async fn a_hidden_holder_is_left_out_everywhere_even_by_id(app: Application) -> 
     let olga = admin("Olga").await?;
     let root = User::named("Root").await?;
     let root_token = token_of(&root).await?;
-    logged(&root, Source::Mcp, json!({})).await?;
+    logged(&root, json!({})).await?;
 
     app.get(format!("/oversight/mcp/tokens?holder=user:{}", root.id))
         .header("accept", "application/json")
@@ -147,7 +145,7 @@ async fn a_hidden_holder_is_left_out_everywhere_even_by_id(app: Application) -> 
         .await
         .assert_status(404);
 
-    assert_eq!(McpToken::query().count().await?, 1);
+    assert_eq!(ApiToken::query().count().await?, 1);
 
     Ok(())
 }
@@ -184,7 +182,7 @@ async fn anyone_else_sees_and_revokes_only_their_own(app: Application) -> larave
         .await
         .assert_no_content();
     assert_eq!(
-        McpToken::query()
+        ApiToken::query()
             .get()
             .await?
             .into_iter()
@@ -218,7 +216,7 @@ async fn revoking_what_one_may_see_but_not_change_is_forbidden(app: Application)
         .await
         .assert_status(404);
 
-    assert_eq!(McpToken::query().count().await?, 1);
+    assert_eq!(ApiToken::query().count().await?, 1);
 
     Ok(())
 }
@@ -228,7 +226,7 @@ async fn a_holder_that_is_no_holder_is_not_found(app: Application) -> laravel::R
     let olga = admin("Olga").await?;
     let ada = User::named("Ada").await?;
     token_of(&ada).await?;
-    logged(&ada, Source::Mcp, json!({})).await?;
+    logged(&ada, json!({})).await?;
 
     for path in [
         "/oversight/mcp/holders/user/abc/tokens".to_owned(),
@@ -241,7 +239,7 @@ async fn a_holder_that_is_no_holder_is_not_found(app: Application) -> laravel::R
             .await
             .assert_status(404);
     }
-    assert_eq!(McpToken::query().count().await?, 1);
+    assert_eq!(ApiToken::query().count().await?, 1);
 
     Ok(())
 }
@@ -253,7 +251,7 @@ async fn a_holder_filter_that_names_no_holder_is_dropped_like_every_unreadable_f
     let olga = admin("Olga").await?;
     let ada = User::named("Ada").await?;
     token_of(&ada).await?;
-    logged(&ada, Source::Mcp, json!({})).await?;
+    logged(&ada, json!({})).await?;
 
     for (list, rows) in [("tokens", "tokens"), ("actions", "actions")] {
         app.get(format!("/oversight/mcp/{list}?holder=user:abc"))
@@ -277,8 +275,8 @@ async fn a_holder_nobody_may_see_or_nobody_is_lists_nothing_and_keeps_the_filter
     let root = User::named("Root").await?;
     token_of(&ada).await?;
     token_of(&root).await?;
-    logged(&ada, Source::Mcp, json!({})).await?;
-    logged(&root, Source::Mcp, json!({})).await?;
+    logged(&ada, json!({})).await?;
+    logged(&root, json!({})).await?;
 
     for holder in [
         format!("robot:{}", ada.id),
@@ -303,7 +301,7 @@ async fn a_holder_nobody_may_see_or_nobody_is_lists_nothing_and_keeps_the_filter
 async fn the_log_takes_days_up_to_the_last_a_timestamp_holds(app: Application) -> laravel::Result<()> {
     let olga = admin("Olga").await?;
     let ada = User::named("Ada").await?;
-    logged(&ada, Source::Mcp, json!({})).await?;
+    logged(&ada, json!({})).await?;
 
     for (days, found) in [
         ("from=9999-12-30", 0),
@@ -326,7 +324,7 @@ async fn the_log_takes_days_up_to_the_last_a_timestamp_holds(app: Application) -
 #[laravel::test(app = common::create)]
 async fn the_log_for_an_applications_own_uses_takes_the_same_days(_app: Application) -> laravel::Result<()> {
     let ada = User::named("Ada").await?;
-    logged(&ada, Source::Mcp, json!({})).await?;
+    logged(&ada, json!({})).await?;
     let last = Date::constant(9999, 12, 31);
 
     let from_last = ActionFilter {
@@ -360,7 +358,7 @@ async fn every_token_of_a_holder_is_revoked_at_once(app: Application) -> laravel
         .assert_no_content();
 
     assert_eq!(
-        McpToken::query()
+        ApiToken::query()
             .get()
             .await?
             .into_iter()
@@ -377,13 +375,8 @@ async fn the_log_lists_what_tokens_changed_with_its_filters(app: Application) ->
     let olga = admin("Olga").await?;
     let ada = User::named("Ada").await?;
     let ada_token = token_of(&ada).await?;
-    logged(&ada, Source::Mcp, json!({ "body": "Milk" })).await?;
-    logged(
-        &ada,
-        Source::Web,
-        json!({ "by": { "kind": USER, "id": olga.id, "name": "Olga" }, "name": "New" }),
-    )
-    .await?;
+    logged(&ada, json!({ "body": "Milk" })).await?;
+    record_from_browser(&olga, &ada, "notes_add", json!({ "name": "New" })).await?;
 
     app.get(format!("/oversight/mcp/actions?holder=user:{}", ada.id))
         .header("accept", "application/json")
@@ -409,27 +402,23 @@ async fn only_a_change_made_in_the_browser_names_who_made_it(app: Application) -
     let olga = admin("Olga").await?;
     let ada = User::named("Ada").await?;
     record_from_browser(&olga, &ada, "tokens_issue", json!({ "name": "New" })).await?;
-    // Logged before there were several kinds of holder...
-    logged(&ada, Source::Web, json!({ "by": { "id": olga.id, "name": "Olga" } })).await?;
     // A tool that takes a field `by`, called through a token: the client chose it...
     let forged = json!({ "by": { "kind": USER, "id": olga.id, "name": "Olga" }, "body": "Milk" });
-    let from_token = logged(&ada, Source::Mcp, forged.clone()).await?;
+    let from_token = logged(&ada, forged.clone()).await?;
 
     app.get(format!("/oversight/mcp/actions?holder=user:{}", ada.id))
         .header("accept", "application/json")
         .acting_as(&olga)
         .await
         .assert_ok()
-        .assert_json_count_at("actions", 3)
+        .assert_json_count_at("actions", 2)
         .assert_json_path("actions.0.via_browser", false)
         .assert_json_path("actions.0.by", Value::Null)
         .assert_json_path("actions.0.arguments", forged.clone())
+        .assert_json_path("actions.1.via_browser", true)
         .assert_json_path("actions.1.by", "Olga")
-        .assert_json_path("actions.1.arguments", json!({}))
-        .assert_json_path("actions.2.via_browser", true)
-        .assert_json_path("actions.2.by", "Olga")
-        .assert_json_path("actions.2.tool", "tokens_issue")
-        .assert_json_path("actions.2.arguments", json!({ "name": "New" }));
+        .assert_json_path("actions.1.tool", "tokens_issue")
+        .assert_json_path("actions.1.arguments", json!({ "name": "New" }));
 
     let own = serde_json::to_value(ListedAction::own(from_token))?;
     assert_eq!((&own["by"], &own["arguments"]), (&Value::Null, &forged));
@@ -449,7 +438,7 @@ fn own_tokens() -> Application {
 async fn without_the_applications_answers_nobody_sees_any_token(app: Application) -> laravel::Result<()> {
     let ada = admin("Ada").await?;
     let ada_token = token_of(&ada).await?;
-    logged(&ada, Source::Mcp, json!({})).await?;
+    logged(&ada, json!({})).await?;
 
     app.get("/oversight/mcp/tokens")
         .header("accept", "application/json")
@@ -470,7 +459,7 @@ async fn without_the_applications_answers_nobody_sees_any_token(app: Application
         .await
         .assert_status(404);
 
-    assert_eq!(McpToken::query().count().await?, 1);
+    assert_eq!(ApiToken::query().count().await?, 1);
 
     Ok(())
 }
@@ -501,7 +490,7 @@ async fn an_application_of_users_alone_shows_each_their_own_tokens(app: Applicat
         .assert_no_content();
 
     assert_eq!(
-        McpToken::query()
+        ApiToken::query()
             .get()
             .await?
             .into_iter()

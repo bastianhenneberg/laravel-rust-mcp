@@ -1,7 +1,6 @@
 //! The package's one switch: whether the MCP endpoint answers.
 
-use laravel::feature::{self, flag};
-use laravel::http::{Middleware, Next, Request, Response};
+use laravel::feature::flag;
 
 /// The switch for MCP in the whole installation, stored application-wide under `mcp-access`, on unless switched off.
 ///
@@ -19,15 +18,4 @@ use laravel::http::{Middleware, Next, Request, Response};
 #[flag(name = "mcp-access")]
 pub fn endpoint() -> bool {
     true
-}
-
-#[derive(Debug)]
-pub(crate) struct WhileSwitchedOn;
-
-impl Middleware for WhileSwitchedOn {
-    async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
-        laravel::abort_unless(feature::active(endpoint).await?, 404)?;
-
-        Ok(next.run(request).await)
-    }
 }

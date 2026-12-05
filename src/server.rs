@@ -1,31 +1,31 @@
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use laravel::axum::body::Body;
 use laravel::axum::http::HeaderMap;
-use laravel::axum::http::header::AUTHORIZATION;
+use laravel::axum::http::header::RETRY_AFTER;
 use laravel::axum::http::request::Parts;
-use laravel::cache;
-use laravel::context::Context;
 use laravel::db;
 use laravel::feature;
 use laravel::prelude::*;
-use laravel::rate_limit::{self, Limit};
-use laravel::task;
+use laravel::rate_limit::{self, Limit, TooManyAttempts};
 use laravel::validation::InvalidInput;
-use laravel_cache::rate_limit::Bucket;
+use laravel_rust_api_tokens::{Authentication, Rejection, authenticate};
 use rmcp::model::{
-    CacheScope, CallToolResult, ContentBlock, DiscoverResult, ErrorCode, ErrorData, Implementation, InitializeResult,
-    ListToolsResult, ProtocolVersion, ServerCapabilities, Tool as ListedTool, ToolAnnotations, ToolsCapability,
+    CacheScope, CallToolRequestParams, CallToolResult, ContentBlock, DiscoverResult, ErrorCode, ErrorData,
+    Implementation, InitializeResult, ListToolsResult, ProtocolVersion, RequestId, ServerCapabilities,
+    Tool as ListedTool, ToolAnnotations, ToolsCapability,
 };
+use serde::Deserialize;
 use serde_json::{Map, Value};
 
-use crate::area::{Areas, McpHolder};
+use crate::area::{McpArea, McpHolder, WRITE};
 use crate::audit::{self, Outcome, SecretFields};
+use crate::notice::Notice;
+use crate::oversight::Holder;
 use crate::settings::{AreaState, McpSettings};
-use crate::token::{Client, McpToken};
+use crate::token::{self, Client};
 use crate::tool::{McpRequest, Tool, Tools};
 
 /// The versions that carry their version in every request, in order of preference.
@@ -36,8 +36,6 @@ const VERSION_META: &str = "io.modelcontextprotocol/protocolVersion";
 const CLIENT_META: &str = "io.modelcontextprotocol/clientInfo";
 const CAPABILITIES_META: &str = "io.modelcontextprotocol/clientCapabilities";
 const SERVER_META: &str = "io.modelcontextprotocol/serverInfo";
-/// Failed tokens an address may send in a minute: no secret of 40 random characters is guessed at that pace.
-const FAILED_ATTEMPTS: u32 = 30;
 
 /// Answers every MCP request at the route [`routes`](crate::routes) gives it.
 pub(crate) async fn serve<U: McpHolder + 'static>(
@@ -60,23 +58,39 @@ pub(crate) async fn serve<U: McpHolder + 'static>(
         return Ok(StatusCode::FORBIDDEN.into_response());
     }
 
-    let Some((token, user)) = authenticate::<U>(&request).await? else {
-        return Ok(unauthenticated());
+    let id = message
+        .as_ref()
+        .and_then(|message| message.get("id"))
+        .cloned()
+        .unwrap_or_default();
+    let Authentication {
+        token, holder: user, ..
+    } = match authenticate::<U>(&request).await {
+        Ok(Ok(authenticated)) => authenticated,
+        Ok(Err(rejection)) => return Err(rejection.into_error()),
+        Err(error) => match error.downcast_ref::<TooManyAttempts>() {
+            Some(limited) => return Ok(throttled(limited, &id, |notice| notice.english().to_owned())),
+            None => return Err(error),
+        },
     };
-    let holder = format!("{}:{}", user.holder_kind(), user.mcp_holder_id());
-    rate_limit::attempt(&format!("mcp:{holder}"), Limit::per_minute(50)).await??;
-    token.mark_used(client(&request, message.as_ref())).await?;
-    // Only for a real token: one query reads every switch, the areas' among them, and stores the defaults of those
-    // never set. A request without a token reads the endpoint's own switch alone...
+    if !user.may_use_mcp().await? {
+        return Err(Rejection::Invalid.into_error());
+    }
+    if let Err(limited) = rate_limit::attempt(&format!("mcp:{}", Holder::of(&user)?), Limit::per_minute(50)).await? {
+        let answer = async { throttled(&limited, &id, |notice| user.translate(notice)) };
+        return Ok(user.speaking(answer).await);
+    }
+    let introducing = message.as_ref().and_then(|message| message.get("method")) == Some(&Value::from("initialize"));
+    token::note_client(&token, client(&request, message.as_ref()), introducing).await?;
+    // One query reads every switch, the areas' among them, and stores the defaults of those never set. A request
+    // without a working token reads the endpoint's own switch alone...
     feature::all().await?;
-    let settings = McpSettings::current().await?;
 
     let session = Session {
         user,
-        settings,
-        tools: Tools::clone(&*laravel::resolve::<Tools<U>>().await?),
-        areas: Areas::clone(&*laravel::resolve::<Areas>().await?),
-        secrets: SecretFields::clone(&*laravel::resolve::<SecretFields>().await?),
+        settings: McpSettings::current().await?,
+        tools: laravel::resolve::<Tools<U>>().await?,
+        secrets: laravel::resolve::<SecretFields>().await?,
         request: McpRequest::new(parts, token),
     };
 
@@ -86,9 +100,8 @@ pub(crate) async fn serve<U: McpHolder + 'static>(
 struct Session<U: McpHolder + 'static> {
     user: U,
     settings: McpSettings,
-    tools: Tools<U>,
-    areas: Areas,
-    secrets: SecretFields,
+    tools: Inject<Tools<U>>,
+    secrets: Inject<SecretFields>,
     request: McpRequest,
 }
 
@@ -108,8 +121,8 @@ impl<U: McpHolder + 'static> Session<U> {
         let Some(id) = message.get("id").cloned() else {
             return StatusCode::ACCEPTED.into_response();
         };
-        // A request's id is text or a number, never null...
-        if !(id.is_string() || id.is_i64() || id.is_u64()) {
+        // A request's id is text or a whole number, never null...
+        if RequestId::deserialize(&id).is_err() {
             return error(StatusCode::BAD_REQUEST, &Value::Null, &invalid_request());
         }
         let Some(method) = message.get("method").and_then(Value::as_str) else {
@@ -129,8 +142,8 @@ impl<U: McpHolder + 'static> Session<U> {
                 capabilities(),
             ))),
             "ping" => Ok(Value::Object(Map::new())),
-            "tools/list" => self.list().await.map(|tools| to_value(&listed(tools, stateless))),
-            "tools/call" => self.call(&params).await,
+            "tools/list" => Ok(to_value(&listed(self.list(), stateless))),
+            "tools/call" => self.call(params).await,
             _ => Err(ErrorData::new(ErrorCode::METHOD_NOT_FOUND, "Method not found", None)),
         };
 
@@ -143,47 +156,37 @@ impl<U: McpHolder + 'static> Session<U> {
         }
     }
 
-    /// The tools this token may use: within its areas, which its user still reaches and which are switched on, and
-    /// only reading when it or the area may only read.
-    async fn usable(&self) -> Result<Vec<Arc<dyn Tool<U>>>, ErrorData> {
-        let mut reached = HashMap::new();
-        for area in self.areas.iter() {
-            let state = self.settings.area(area);
-            if state != AreaState::Off
-                && self.request.token().reaches(area)
-                && self.user.reaches(area).await.map_err(internal)?
-            {
-                reached.insert(
-                    area.name,
-                    state == AreaState::ReadOnly || self.request.token().read_only,
-                );
-            }
-        }
+    /// The tools this token may use: within its areas, which its holder may still grant and which are switched on, and
+    /// only reading unless it may write and the area is fully on.
+    fn usable(&self) -> Vec<&Arc<dyn Tool<U>>> {
+        let token = self.request.token();
+        let writes = token.can(WRITE);
+        let reached: Vec<(U::Area, bool)> = U::Area::ALL
+            .iter()
+            .filter_map(|&area| {
+                let state = self.settings.state(area);
+                (state != AreaState::Off && token::reaches(token, area))
+                    .then_some((area, state == AreaState::On && writes))
+            })
+            .collect();
 
-        Ok(self
-            .tools
+        self.tools
             .iter()
             .filter(|tool| {
                 reached
-                    .get(tool.area().name)
-                    .is_some_and(|&reading_only| !(tool.effect().writes() && reading_only))
+                    .iter()
+                    .find(|(area, _)| *area == tool.area())
+                    .is_some_and(|&(_, may_write)| may_write || !tool.effect().writes())
             })
-            .cloned()
-            .collect())
+            .collect()
     }
 
-    async fn list(&self) -> Result<Vec<ListedTool>, ErrorData> {
-        Ok(self
-            .usable()
-            .await?
-            .iter()
+    fn list(&self) -> Vec<ListedTool> {
+        self.usable()
+            .into_iter()
             .map(|tool| {
-                let schema = match tool.input_schema() {
-                    Value::Object(schema) => schema,
-                    _ => Map::new(),
-                };
                 let effect = tool.effect();
-                ListedTool::new(tool.name(), tool.description(&self.user), schema).with_annotations(
+                ListedTool::new(tool.name(), tool.description(&self.user), tool.input_schema()).with_annotations(
                     ToolAnnotations::new()
                         .read_only(!effect.writes())
                         .destructive(effect.is_destructive())
@@ -191,14 +194,16 @@ impl<U: McpHolder + 'static> Session<U> {
                         .open_world(false),
                 )
             })
-            .collect())
+            .collect()
     }
 
-    async fn call(&self, params: &Value) -> Result<Value, ErrorData> {
-        let name = params.get("name").and_then(Value::as_str).unwrap_or_default();
-        let arguments = params.get("arguments").cloned().unwrap_or(Value::Null);
+    async fn call(&self, params: Value) -> Result<Value, ErrorData> {
+        let called: CallToolRequestParams =
+            serde_json::from_value(params).map_err(|error| ErrorData::invalid_params(error.to_string(), None))?;
+        let name = called.name.as_ref();
+        let arguments = called.arguments.map_or(Value::Null, Value::Object);
         // A tool this token may not use answers like one that doesn't exist...
-        let Some(tool) = self.usable().await?.into_iter().find(|tool| tool.name() == name) else {
+        let Some(tool) = self.usable().into_iter().find(|tool| tool.name() == name) else {
             return Err(ErrorData::invalid_params(format!("Unknown tool: {name}"), None));
         };
 
@@ -245,20 +250,22 @@ impl<U: McpHolder + 'static> Session<U> {
             return (to_value(&result), Outcome::Invalid);
         }
 
-        let (key, english, outcome) = match error.status().as_u16() {
-            404 => ("mcp-access.not_found", "Not found.", Outcome::Denied),
-            403 => ("mcp-access.forbidden", "You may not do that.", Outcome::Denied),
-            429 => (
-                "mcp-access.too_many_attempts",
-                "Too many attempts. Try again in a moment.",
-                Outcome::Denied,
-            ),
-            _ => {
-                laravel::report(error);
-                ("mcp-access.failed", "Something went wrong.", Outcome::Failed)
-            }
+        if error.status() == StatusCode::TOO_MANY_REQUESTS {
+            let seconds = error.downcast_ref::<TooManyAttempts>().map(seconds_to_wait);
+            let text = waiting(seconds, |notice| self.user.translate(notice));
+            let mut result = CallToolResult::error(vec![ContentBlock::text(text)]);
+            result.structured_content = seconds.map(|seconds| serde_json::json!({ "retryAfter": seconds }));
+            return (to_value(&result), Outcome::Denied);
+        }
+
+        let notice = Notice::for_status(error.status());
+        let outcome = if notice == Notice::Failed {
+            laravel::report(error);
+            Outcome::Failed
+        } else {
+            Outcome::Denied
         };
-        let text = self.user.translate(key, english);
+        let text = self.user.translate(notice);
 
         (
             to_value(&CallToolResult::error(vec![ContentBlock::text(text)])),
@@ -273,154 +280,24 @@ fn client<'a>(request: &'a Request, message: Option<&'a Value>) -> Client<'a> {
     let params = message.and_then(|message| message.get("params"));
     let introduced = params
         .and_then(|params| params.get("clientInfo"))
-        .or_else(|| params.and_then(|params| params.get("_meta")?.get(CLIENT_META)));
-    let named = introduced.and_then(|info| info.get("name")?.as_str());
+        .or_else(|| meta(params?, CLIENT_META))
+        .and_then(|info| Introduced::deserialize(info).ok());
 
-    match (named, introduced.and_then(|info| info.get("version")?.as_str())) {
-        (Some(name), Some(version)) => Client::Introduced(format!("{name} {version}")),
-        (Some(name), None) => Client::Introduced(name.to_owned()),
-        (None, _) => request.header("user-agent").map_or(Client::Unknown, Client::Agent),
+    match introduced {
+        Some(Introduced {
+            name,
+            version: Some(version),
+        }) => Client::Introduced(format!("{name} {version}")),
+        Some(Introduced { name, version: None }) => Client::Introduced(name),
+        None => request.header("user-agent").map_or(Client::Unknown, Client::Agent),
     }
 }
 
-/// The token the request carries and its user, while both may still use MCP.
-///
-/// # Errors
-///
-/// `429` with `Retry-After` after too many failed attempts from the request's address, or while as many of its tokens
-/// as the [`LookupLimit`] are looked up; or when the token or its holder can't be read.
-async fn authenticate<U: McpHolder>(request: &Request) -> laravel::Result<Option<(McpToken, U)>> {
-    let Some(plain) = sole_bearer_token(request) else {
-        return Ok(None);
-    };
-
-    // Failures count on their own, so over their limit nothing is looked up. A place among the lookups running at once
-    // keeps guesses that arrive together from all being looked up before the first one fails...
-    let address = request.ip();
-    let failures = format!("mcp-auth:{address}");
-    let failure_limit = Limit::per_minute(FAILED_ATTEMPTS);
-    rate_limit::check(&failures, failure_limit).await??;
-    let place = LookupPlace::take(&format!("mcp-auth-lookups:{address}")).await?;
-
-    let found = working::<U>(plain).await?;
-    if found.is_some() {
-        place.give_back().await;
-    } else {
-        place.keep();
-        // Every failure counts, also past the limit: guesses that slipped in together make the address wait longer, so
-        // that over time no more than the limit are looked up...
-        if let Err(error) = rate_limit::hit(&failures, failure_limit).await {
-            return Err(crowded(error, &failures).await);
-        }
-    }
-
-    Ok(found)
-}
-
-/// `429` for a count that kept changing under this request, as many others from the address changed it at once; the
-/// error of a cache that doesn't answer stays an error.
-async fn crowded(error: laravel::Error, key: &str) -> laravel::Error {
-    if cache::has(key).await.is_ok() {
-        laravel::abort(429).with_header("retry-after", "1")
-    } else {
-        error
-    }
-}
-
-async fn working<U: McpHolder>(plain: &str) -> laravel::Result<Option<(McpToken, U)>> {
-    if let Some(token) = McpToken::presented(plain).await?
-        // A holder deleted without its tokens is no holder, and the token as wrong as a guess...
-        && let Some(user) = U::mcp_holder(&token.holder_type, token.holder_id).await?
-        && user.may_use_mcp().await?
-    {
-        return Ok(Some((token, user)));
-    }
-
-    Ok(None)
-}
-
-/// How many tokens from one address are looked up at once, [`LookupLimit::DEFAULT`] unless the application [sets
-/// it](crate::McpAccessServiceProvider::max_lookups_at_once).
-///
-/// Guesses that arrive together are looked up only up to it before the first of them fails, and the limit on failed
-/// tokens stops the rest. Clients that send in parallel from behind one address, such as agents behind a NAT, stay
-/// below it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct LookupLimit(pub u32);
-
-impl LookupLimit {
-    /// A hundred: lookups by primary key, cheap enough, and more than a client sends at once.
-    pub const DEFAULT: Self = Self(100);
-}
-
-impl Default for LookupLimit {
-    fn default() -> Self {
-        Self::DEFAULT
-    }
-}
-
-/// A place among the lookups an address runs at once, given back when the lookup ends, also when the request is
-/// dropped halfway, such as when its client goes away.
-struct LookupPlace(Option<Bucket>);
-
-impl LookupPlace {
-    /// # Errors
-    ///
-    /// `429` with `Retry-After` when the address has no place left, or when so many lookups take and give back
-    /// places at once that the limit keeps changing under this one: the address is crowded either way. Other errors
-    /// of the cache, such as when it can't be reached, stay errors.
-    async fn take(key: &str) -> laravel::Result<Self> {
-        let LookupLimit(limit) = *laravel::resolve::<LookupLimit>().await?;
-        match Bucket::new(key, Limit::per_minute(limit)).attempt().await {
-            Ok(Ok((_, place))) => Ok(Self(Some(place))),
-            Ok(Err(full)) => Err(full.into()),
-            Err(error) => Err(crowded(error, key).await),
-        }
-    }
-
-    fn keep(mut self) {
-        self.0 = None;
-    }
-
-    /// Gives the place back, or leaves it to come back in time when the cache doesn't take it: the lookup is done, and
-    /// its answer shouldn't depend on that.
-    async fn give_back(mut self) {
-        if let Some(place) = self.0.take()
-            && let Err(error) = place.give_back().await
-        {
-            tracing::warn!(%error, "An MCP request's place among the lookups comes back only in time.");
-        }
-    }
-}
-
-impl Drop for LookupPlace {
-    // Outside the application, as in a task it doesn't know, the limit hands the place out again in time on its own...
-    fn drop(&mut self) {
-        if let Some(place) = self.0.take()
-            && Context::current().is_some()
-            && let Err(error) = task::background(async move {
-                LookupPlace(Some(place)).give_back().await;
-                Ok(())
-            })
-        {
-            tracing::warn!(%error, "A dropped MCP request's place among the lookups comes back only in time.");
-        }
-    }
-}
-
-/// The bearer token of the request's only `Authorization` header: two leave open which one a proxy in between read.
-fn sole_bearer_token(request: &Request) -> Option<&str> {
-    if request.headers().get_all(AUTHORIZATION).iter().nth(1).is_some() {
-        return None;
-    }
-
-    request.bearer_token()
-}
-
-fn unauthenticated() -> Response {
-    StatusCode::UNAUTHORIZED
-        .into_response()
-        .with_header("www-authenticate", r#"Bearer realm="mcp""#)
+/// A client as it introduces itself: older ones may leave out the version the protocol asks for.
+#[derive(Deserialize)]
+struct Introduced {
+    name: String,
+    version: Option<String>,
 }
 
 /// Whether a browser's request comes from the application's own pages; clients other than browsers send no origin.
@@ -579,6 +456,44 @@ fn error(status: StatusCode, id: &Value, data: &ErrorData) -> Response {
         .with_status(status)
 }
 
+/// A `429` as the JSON-RPC error for `id`, with the headers the framework gives one: MCP leaves the body of an HTTP
+/// error open, and this one tells a client in its own terms how long to wait.
+fn throttled(limited: &TooManyAttempts, id: &Value, translate: impl Fn(Notice) -> String) -> Response {
+    let seconds = seconds_to_wait(limited);
+    let data = ErrorData::new(
+        ErrorCode(TOO_MANY_REQUESTS),
+        waiting(Some(seconds), translate),
+        Some(serde_json::json!({ "retryAfter": seconds })),
+    );
+    let reset = laravel::now().timestamp().as_second().saturating_add_unsigned(seconds);
+
+    error(StatusCode::TOO_MANY_REQUESTS, id, &data)
+        .with_header(RETRY_AFTER, seconds)
+        .with_header("x-ratelimit-limit", limited.limit())
+        .with_header("x-ratelimit-remaining", 0)
+        .with_header("x-ratelimit-reset", reset)
+}
+
+/// The code of a JSON-RPC error that asks to wait, among those JSON-RPC leaves to the server.
+const TOO_MANY_REQUESTS: i32 = -32000;
+
+/// Whole seconds until the limit allows the next attempt, as `Retry-After` gives them.
+fn seconds_to_wait(limited: &TooManyAttempts) -> u64 {
+    let wait = std::time::Duration::from(limited.retry_after());
+
+    u64::try_from(wait.as_millis().div_ceil(1_000))
+        .unwrap_or(u64::MAX)
+        .max(1)
+}
+
+/// What a client reads when it has to wait, in the holder's language.
+fn waiting(seconds: Option<u64>, translate: impl Fn(Notice) -> String) -> String {
+    match seconds {
+        Some(seconds) => translate(Notice::TryAgainIn).replace(":seconds", &seconds.to_string()),
+        None => translate(Notice::TooManyAttempts),
+    }
+}
+
 fn invalid_request() -> ErrorData {
     ErrorData::new(ErrorCode::INVALID_REQUEST, "Invalid request", None)
 }
@@ -615,11 +530,9 @@ fn to_value(value: &impl serde::Serialize) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use laravel::axum::body::Body;
     use laravel::axum::http::{HeaderMap, HeaderValue};
-    use laravel::prelude::Request;
 
-    use super::{same_origin, sole_bearer_token, sole_header};
+    use super::{same_origin, sole_header};
 
     const OWN: &str = "https://app.example";
 
@@ -662,31 +575,6 @@ mod tests {
             headers("mcp-method", &[b"ping\xff"]),
         ] {
             assert!(sole_header(&refused, "mcp-method").is_err(), "{refused:?}");
-        }
-    }
-
-    fn sent_with(authorization: &[&str]) -> Request {
-        let mut request = laravel::axum::http::Request::post("/mcp");
-        for value in authorization {
-            request = request.header("authorization", *value);
-        }
-
-        Request::from_http(request.body(Body::empty()).expect("a valid request"))
-    }
-
-    #[test]
-    fn a_token_counts_only_in_the_one_authorization_header() {
-        let one = sent_with(&["Bearer cm_1_secret"]);
-        assert_eq!(sole_bearer_token(&one), Some("cm_1_secret"));
-        assert_eq!(sole_bearer_token(&sent_with(&[])), None);
-
-        for refused in [
-            ["Bearer cm_1_secret", "Bearer cm_1_secret"],
-            ["Bearer cm_1_secret", "Bearer cm_2_other"],
-            ["Bearer cm_1_secret", "Basic YWRhOnNlY3JldA=="],
-            ["Basic YWRhOnNlY3JldA==", "Bearer cm_1_secret"],
-        ] {
-            assert_eq!(sole_bearer_token(&sent_with(&refused)), None, "{refused:?}");
         }
     }
 }

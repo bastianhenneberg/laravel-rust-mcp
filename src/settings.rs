@@ -5,10 +5,10 @@ use laravel::prelude::Enum;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::area::{Area, Areas};
+use crate::area::{Areas, McpArea};
 use crate::switch::endpoint;
 
-/// How far tokens reach into an [`Area`], as the installation's administrator switched it.
+/// How far tokens reach into an [area](McpArea), as the installation's administrator switched it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
 pub enum AreaState {
@@ -23,7 +23,7 @@ pub enum AreaState {
 
 impl AreaState {
     /// Every state, from the most open.
-    pub const ALL: [AreaState; 3] = [AreaState::On, AreaState::ReadOnly, AreaState::Off];
+    pub const ALL: &'static [AreaState] = &[AreaState::On, AreaState::ReadOnly, AreaState::Off];
 }
 
 /// What is switched for MCP in the whole installation: the [switch](crate::endpoint) and, kept apart from it under
@@ -31,22 +31,10 @@ impl AreaState {
 ///
 /// Tokens stay whatever is switched: they only rest while MCP or their areas are off, and work again once switched back
 /// on. Switching MCP off and on again leaves the areas as they were.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct McpSettings {
-    /// Whether the endpoint answers at all: the [switch](crate::endpoint).
-    pub enabled: bool,
-    /// The state of each area, by name; an area not named is [on](AreaState::On).
-    pub areas: BTreeMap<String, AreaState>,
-}
-
-impl Default for McpSettings {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            areas: BTreeMap::new(),
-        }
-    }
+    enabled: bool,
+    areas: BTreeMap<String, AreaState>,
 }
 
 impl McpSettings {
@@ -84,6 +72,46 @@ impl McpSettings {
         })
     }
 
+    /// Whether the endpoint answers at all: the [switch](crate::endpoint).
+    #[must_use]
+    pub const fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    /// The state of `area`; [on](AreaState::On) unless switched.
+    #[must_use]
+    pub fn state(&self, area: impl McpArea) -> AreaState {
+        self.state_of(area.name())
+    }
+
+    /// Whether no token reaches `area` for now, because it or MCP as a whole is off.
+    #[must_use]
+    pub fn closes_area(&self, area: impl McpArea) -> bool {
+        self.closes(area.name())
+    }
+
+    /// With MCP as a whole switched on or off; [`save`](Self::save) stores it.
+    #[must_use]
+    pub fn with_enabled(self, enabled: bool) -> Self {
+        Self { enabled, ..self }
+    }
+
+    /// With `area` switched to `state`; [`save`](Self::save) stores it.
+    #[must_use]
+    pub fn with_state(mut self, area: impl McpArea, state: AreaState) -> Self {
+        if state == AreaState::On {
+            self.areas.remove(area.name());
+        } else {
+            self.areas.insert(area.name().to_owned(), state);
+        }
+        self
+    }
+
+    /// Switches as the settings page saves them: `enabled`, and each area away from on, by name.
+    pub(crate) fn switched(enabled: bool, areas: BTreeMap<String, AreaState>) -> Self {
+        Self { enabled, areas }
+    }
+
     /// Stores the switches for every later request.
     ///
     /// # Errors
@@ -99,23 +127,27 @@ impl McpSettings {
         feature::activate_with(area_states, serde_json::to_value(self.areas)?).await
     }
 
-    /// The state of `area`.
-    #[must_use]
-    pub fn area(&self, area: &Area) -> AreaState {
-        self.areas.get(area.name).copied().unwrap_or_default()
+    /// The state of the area stored as `name`.
+    pub(crate) fn state_of(&self, name: &str) -> AreaState {
+        self.areas.get(name).copied().unwrap_or_default()
     }
 
-    /// Whether no token reaches `area` for now, because it or MCP as a whole is off.
-    #[must_use]
-    pub fn closes(&self, area: &Area) -> bool {
-        !self.enabled || self.area(area) == AreaState::Off
+    /// Whether no token reaches the area stored as `name` for now.
+    pub(crate) fn closes(&self, name: &str) -> bool {
+        !self.enabled || self.state_of(name) == AreaState::Off
     }
 }
 
 /// The states in `stored`, those that can't be read switched off.
 fn readable(stored: Value, declared: &Areas) -> BTreeMap<String, AreaState> {
     let Value::Object(states) = stored else {
-        tracing::warn!(%stored, "The MCP areas' switches can't be read, so every area is off until they are saved.");
+        if stored == UNREADABLE {
+            tracing::warn!(
+                "The MCP areas' switches were stored once, but can't be read now, so every area is off until they are saved."
+            );
+        } else {
+            tracing::warn!(%stored, "The MCP areas' switches can't be read, so every area is off until they are saved.");
+        }
         return all_off(declared);
     };
 
@@ -144,13 +176,11 @@ const UNREADABLE: &str = "unreadable";
 // Kept as plain JSON, so that any JSON reaches `readable`. The store asks this for states it doesn't have and for
 // states it can't read as JSON, and stores what it returns in their place: only where none were ever stored does it
 // open every area. Otherwise it answers with a value that closes every area, so that no reader fails, not even one
-// that reads every feature at once...
+// that reads every feature at once. It doesn't warn: a reader that loses the race to store the first states asks it,
+// too, and then reads what the winner stored...
 #[flag(name = "mcp-access_areas")]
 async fn area_states() -> laravel::Result<Option<Value>> {
     if feature::active(areas_stored).await? {
-        tracing::warn!(
-            "The MCP areas' switches were stored once, but can't be read now, so every area is off until they are saved."
-        );
         return Ok(Some(Value::from(UNREADABLE)));
     }
 

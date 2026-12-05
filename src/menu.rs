@@ -1,7 +1,10 @@
 //! The package's pages for the application's menu, as data: where they show up is the application's decision.
 
+use laravel::feature::Feature as _;
 use laravel::prelude::*;
 use serde::Serialize;
+
+use crate::switch::endpoint;
 
 /// A page of the package an application may list in its menu.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -11,8 +14,8 @@ pub struct MenuItem {
     /// Where it is, as the application mounted [`admin_routes`](crate::admin_routes) or
     /// [`settings_routes`](crate::settings_routes).
     pub href: String,
-    /// The flag that switches MCP, `mcp`: [`endpoint`](crate::endpoint). The pages answer while it is off, so tokens
-    /// can still be looked after and MCP switched on again.
+    /// The stored name of the flag that switches MCP, `mcp-access`: [`endpoint`](crate::endpoint). The pages answer
+    /// while it is off, so tokens can still be looked after and MCP switched on again.
     pub flag: &'static str,
 }
 
@@ -39,7 +42,7 @@ pub fn menu() -> Vec<MenuItem> {
             Some(MenuItem {
                 label,
                 href: href.ok()?,
-                flag: "mcp-access",
+                flag: endpoint::NAME,
             })
         })
         .collect()

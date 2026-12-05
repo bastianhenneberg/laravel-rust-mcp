@@ -2,13 +2,16 @@ mod common;
 
 use std::net::Ipv4Addr;
 
-use common::{Note, User};
+use common::{Area, Note, User};
 use laravel::feature;
 use laravel::model::{create, update};
 use laravel::rate_limit::{self, Limit};
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
-use laravel_rust_mcp_access::{AreaState, McpAction, McpSettings, McpToken, Outcome, prune};
+use laravel_rust_api_tokens::ApiToken;
+use laravel_rust_mcp_access::{
+    ARGUMENTS_UNREADABLE, Access, AreaState, ListedToken, McpAction, McpSettings, Origin, Outcome, is_connected, prune,
+};
 use serde_json::Value;
 
 const VERSION_META: &str = "io.modelcontextprotocol/protocolVersion";
@@ -78,20 +81,35 @@ async fn listed(app: &Application, token: &str) -> Vec<String> {
         .collect()
 }
 
+/// A token of the right shape and checksum that no longer works, as a guess that has to be looked up.
+async fn guess() -> laravel::Result<String> {
+    let mallory = User::named("Mallory").await?;
+    let plain = mallory.token(&[Area::Notes], Access::Read).await?;
+    ApiToken::query()
+        .filter(ApiToken::holder_id.eq(mallory.id))
+        .delete()
+        .await?;
+
+    Ok(plain)
+}
+
 #[laravel::test(app = common::create)]
 async fn a_request_without_a_working_token_is_turned_away_alike(app: Application) -> laravel::Result<()> {
     let mut ada = User::named("Ada").await?;
-    let plain = ada.token(&["notes"], false).await?;
-    let expired = ada.token(&["notes"], false).await?;
+    let plain = ada.token(&[Area::Notes], Access::ReadWrite).await?;
+    let expired = ada.token(&[Area::Notes], Access::ReadWrite).await?;
     let expired_id: i64 = expired.split('_').nth(1).unwrap().parse()?;
-    let mut stale = McpToken::find_or_fail(expired_id).await?;
+    let mut stale = ApiToken::find_or_fail(expired_id).await?;
     update!(stale {
-        expires_at: Some(laravel::now().minus(1.days()).timestamp())
+        expires_at: laravel::now().minus(1.days()).timestamp()
     })
     .await?;
 
+    rpc(&app, "", "ping", json!({}))
+        .await
+        .assert_unauthorized()
+        .assert_header("www-authenticate", "Bearer");
     for token in [
-        "",
         "cm_1_wrong",
         &plain.replace("cm_", "cm_9"),
         &format!("{plain}x"),
@@ -100,7 +118,7 @@ async fn a_request_without_a_working_token_is_turned_away_alike(app: Application
         rpc(&app, token, "ping", json!({}))
             .await
             .assert_unauthorized()
-            .assert_header("www-authenticate", r#"Bearer realm="mcp""#);
+            .assert_header("www-authenticate", r#"Bearer error="invalid_token""#);
     }
     app.post("/mcp")
         .json(json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" }))
@@ -121,61 +139,77 @@ async fn a_request_without_a_working_token_is_turned_away_alike(app: Application
 
 #[laravel::test(app = common::create)]
 async fn guessing_tokens_is_slowed_down(app: Application) -> laravel::Result<()> {
+    let guess = guess().await?;
     for _ in 0..30 {
-        rpc(&app, "cm_1_guess", "ping", json!({})).await.assert_unauthorized();
+        rpc(&app, &guess, "ping", json!({})).await.assert_unauthorized();
     }
 
-    rpc(&app, "cm_1_guess", "ping", json!({})).await.assert_status(429);
+    rpc(&app, &guess, "ping", json!({})).await.assert_status(429);
 
     Ok(())
 }
 
 #[laravel::test(app = common::create)]
 async fn once_guessing_is_stopped_even_a_working_token_waits(app: Application) -> laravel::Result<()> {
+    let guess = guess().await?;
     app.freeze_time();
     let ada = User::named("Ada").await?;
-    let token = ada.token(&["notes"], false).await?;
+    let token = ada.token(&[Area::Notes], Access::ReadWrite).await?;
     let id: i64 = token.split('_').nth(1).unwrap().parse()?;
     for _ in 0..30 {
-        rpc(&app, "cm_1_guess", "ping", json!({})).await.assert_unauthorized();
+        rpc(&app, &guess, "ping", json!({})).await.assert_unauthorized();
     }
 
+    // ...with how long to wait in the client's terms, too, before anyone is known to speak another language...
     rpc(&app, &token, "ping", json!({}))
         .await
         .assert_status(429)
-        .assert_header("retry-after", "2");
-    assert_eq!(McpToken::find_or_fail(id).await?.last_used_at, None);
+        .assert_header("retry-after", "2")
+        .assert_json(json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "error": {
+                "code": -32000,
+                "message": "Too many attempts. Try again in 2 seconds.",
+                "data": { "retryAfter": 2 }
+            }
+        }));
+    assert_eq!(ApiToken::find_or_fail(id).await?.last_used_at, None);
     // The limit is the framework's own, kept where `laravel::rate_limit` keeps it...
     let limit = Limit::per_minute(30);
-    rate_limit::check("mcp-auth:127.0.0.1", limit).await?.unwrap_err();
+    rate_limit::check("api-tokens:127.0.0.1", limit).await?.unwrap_err();
 
     // ...and it gives an attempt back every two seconds...
     app.travel(1.seconds());
     rpc(&app, &token, "ping", json!({})).await.assert_status(429);
     app.travel(1.seconds());
     rpc(&app, &token, "ping", json!({})).await.assert_ok();
-    rpc(&app, "cm_1_guess", "ping", json!({})).await.assert_unauthorized();
-    rpc(&app, "cm_1_guess", "ping", json!({})).await.assert_status(429);
+    rpc(&app, &guess, "ping", json!({})).await.assert_unauthorized();
+    rpc(&app, &guess, "ping", json!({})).await.assert_status(429);
 
     // ...in the store `laravel::cache` uses, not a second one of its own.
     laravel::cache::flush().await?;
-    rpc(&app, "cm_1_guess", "ping", json!({})).await.assert_unauthorized();
+    rpc(&app, &guess, "ping", json!({})).await.assert_unauthorized();
 
     Ok(())
 }
 
 #[laravel::test(app = common::create)]
 async fn working_tokens_dont_count_as_failed_attempts(app: Application) -> laravel::Result<()> {
+    let guess = guess().await?;
     app.freeze_time();
     let ada = User::named("Ada").await?;
     let bob = User::named("Bob").await?;
-    let (ada_token, bob_token) = (ada.token(&["notes"], false).await?, bob.token(&["notes"], false).await?);
+    let (ada_token, bob_token) = (
+        ada.token(&[Area::Notes], Access::ReadWrite).await?,
+        bob.token(&[Area::Notes], Access::ReadWrite).await?,
+    );
     for _ in 0..40 {
         rpc(&app, &ada_token, "ping", json!({})).await.assert_ok();
     }
 
     for _ in 0..30 {
-        rpc(&app, "cm_1_guess", "ping", json!({})).await.assert_unauthorized();
+        rpc(&app, &guess, "ping", json!({})).await.assert_unauthorized();
     }
     rpc(&app, &bob_token, "ping", json!({})).await.assert_status(429);
     // ...and every address counts its own...
@@ -189,11 +223,11 @@ async fn working_tokens_dont_count_as_failed_attempts(app: Application) -> larav
 #[laravel::test(app = common::create)]
 async fn a_token_whose_holder_is_gone_is_turned_away_like_a_guess(app: Application) -> laravel::Result<()> {
     let ada = User::named("Ada").await?;
-    let token = ada.token(&["notes"], false).await?;
+    let token = ada.token(&[Area::Notes], Access::ReadWrite).await?;
     let added = call(&app, &token, "notes_add", json!({ "body": "Milk" })).await;
     assert_eq!(added.pointer("/result/isError"), Some(&json!(false)));
 
-    // Deleted without revoke_all_of, as a careless application might...
+    // Deleted without revoking its tokens, as a careless application might...
     let id = ada.id;
     laravel::db::query!("DELETE FROM users WHERE id = {id}")
         .update()
@@ -203,7 +237,7 @@ async fn a_token_whose_holder_is_gone_is_turned_away_like_a_guess(app: Applicati
         rpc(&app, &token, "ping", json!({}))
             .await
             .assert_unauthorized()
-            .assert_header("www-authenticate", r#"Bearer realm="mcp""#);
+            .assert_header("www-authenticate", r#"Bearer error="invalid_token""#);
     }
     rpc(&app, &token, "ping", json!({})).await.assert_status(429);
 
@@ -217,13 +251,8 @@ async fn a_token_whose_holder_is_gone_is_turned_away_like_a_guess(app: Applicati
 #[laravel::test(app = common::create)]
 async fn switched_off_the_endpoint_is_missing_before_anyone_signs_in(app: Application) -> laravel::Result<()> {
     let ada = User::named("Ada").await?;
-    let token = ada.token(&["notes"], false).await?;
-    McpSettings {
-        enabled: false,
-        ..McpSettings::default()
-    }
-    .save()
-    .await?;
+    let token = ada.token(&[Area::Notes], Access::ReadWrite).await?;
+    McpSettings::current().await?.with_enabled(false).save().await?;
 
     rpc(&app, &token, "ping", json!({})).await.assert_not_found();
     rpc(&app, "", "ping", json!({})).await.assert_not_found();
@@ -233,7 +262,7 @@ async fn switched_off_the_endpoint_is_missing_before_anyone_signs_in(app: Applic
     }
 
     // The token rested, and works again once MCP is back on...
-    McpSettings::default().save().await?;
+    McpSettings::current().await?.with_enabled(true).save().await?;
     rpc(&app, &token, "ping", json!({})).await.assert_ok();
 
     Ok(())
@@ -245,22 +274,21 @@ async fn switched_off_no_tool_answers_tokens_are_still_revoked_and_the_areas_sta
 ) -> laravel::Result<()> {
     let mut boss = User::named("Boss").await?;
     update!(boss { is_admin: true }).await?;
-    let token = boss.token(&["notes", "admin"], false).await?;
-    let spare = boss.token(&["notes"], false).await?;
-    McpSettings {
-        areas: [("admin".to_owned(), AreaState::Off)].into(),
-        ..McpSettings::default()
-    }
-    .save()
-    .await?;
+    let token = boss.token(&[Area::Notes, Area::Admin], Access::ReadWrite).await?;
+    let spare = boss.token(&[Area::Notes], Access::ReadWrite).await?;
+    McpSettings::current()
+        .await?
+        .with_state(Area::Admin, AreaState::Off)
+        .save()
+        .await?;
 
     feature::deactivate(laravel_rust_mcp_access::endpoint).await?;
     rpc(&app, &token, "tools/list", json!({})).await.assert_not_found();
     rpc(&app, &token, "tools/call", json!({ "name": "notes_list" }))
         .await
         .assert_not_found();
-    let spare_id = McpToken::query()
-        .order_by(McpToken::id.desc())
+    let spare_id = ApiToken::query()
+        .order_by(ApiToken::id.desc())
         .first()
         .await?
         .or_abort(404)?
@@ -270,7 +298,7 @@ async fn switched_off_no_tool_answers_tokens_are_still_revoked_and_the_areas_sta
         .acting_as(&boss)
         .await
         .assert_no_content();
-    assert!(McpToken::find(spare_id).await?.is_none());
+    assert!(ApiToken::find(spare_id).await?.is_none());
 
     feature::activate(laravel_rust_mcp_access::endpoint).await?;
     assert_eq!(listed(&app, &token).await, ["notes_list", "notes_add"]);
@@ -283,20 +311,24 @@ async fn switched_off_no_tool_answers_tokens_are_still_revoked_and_the_areas_sta
 async fn an_area_switched_off_or_to_reading_keeps_its_tools_from_every_token(app: Application) -> laravel::Result<()> {
     let mut boss = User::named("Boss").await?;
     update!(boss { is_admin: true }).await?;
-    let everything = boss.token(&["notes", "admin"], false).await?;
-    let reading = boss.token(&["notes", "admin"], true).await?;
-    let switched = |notes, admin| McpSettings {
-        areas: [("notes".to_owned(), notes), ("admin".to_owned(), admin)].into(),
-        ..McpSettings::default()
+    let everything = boss.token(&[Area::Notes, Area::Admin], Access::ReadWrite).await?;
+    let reading = boss.token(&[Area::Notes, Area::Admin], Access::Read).await?;
+    let switched = async |notes, admin| -> laravel::Result<()> {
+        McpSettings::current()
+            .await?
+            .with_state(Area::Notes, notes)
+            .with_state(Area::Admin, admin)
+            .save()
+            .await
     };
 
-    switched(AreaState::On, AreaState::Off).save().await?;
+    switched(AreaState::On, AreaState::Off).await?;
     assert_eq!(listed(&app, &everything).await, ["notes_list", "notes_add"]);
     rpc(&app, &everything, "tools/call", json!({ "name": "admin_users_count" }))
         .await
         .assert_json(json!({ "error": { "code": -32602, "message": "Unknown tool: admin_users_count" } }));
 
-    switched(AreaState::ReadOnly, AreaState::On).save().await?;
+    switched(AreaState::ReadOnly, AreaState::On).await?;
     assert_eq!(
         listed(&app, &everything).await,
         ["notes_list", "admin_users_count", "admin_request_shown"]
@@ -316,7 +348,7 @@ async fn an_area_switched_off_or_to_reading_keeps_its_tools_from_every_token(app
         ["notes_list", "admin_users_count", "admin_request_shown"]
     );
 
-    switched(AreaState::On, AreaState::On).save().await?;
+    switched(AreaState::On, AreaState::On).await?;
     assert_eq!(
         listed(&app, &everything).await,
         ["notes_list", "notes_add", "admin_users_count", "admin_request_shown"]
@@ -327,7 +359,10 @@ async fn an_area_switched_off_or_to_reading_keeps_its_tools_from_every_token(app
 
 #[laravel::test(app = common::create)]
 async fn older_clients_begin_with_initialize_and_newer_ones_discover(app: Application) -> laravel::Result<()> {
-    let token = User::named("Ada").await?.token(&["notes"], false).await?;
+    let token = User::named("Ada")
+        .await?
+        .token(&[Area::Notes], Access::ReadWrite)
+        .await?;
 
     // `initialize` comes before the version is agreed, so without the header...
     for (asked, answered) in [
@@ -394,7 +429,10 @@ fn modern(app: &Application, token: &str, method: &str, mut params: Value) -> la
 
 #[laravel::test(app = common::create)]
 async fn the_newest_version_needs_its_headers_to_say_what_the_body_says(app: Application) -> laravel::Result<()> {
-    let token = User::named("Ada").await?.token(&["notes"], false).await?;
+    let token = User::named("Ada")
+        .await?
+        .token(&[Area::Notes], Access::ReadWrite)
+        .await?;
     let notes = json!({ "name": "notes_list" });
     let mismatch = json!({ "jsonrpc": "2.0", "id": 1, "error": { "code": -32020 } });
 
@@ -440,7 +478,10 @@ async fn the_newest_version_needs_its_headers_to_say_what_the_body_says(app: App
 
 #[laravel::test(app = common::create)]
 async fn the_newest_version_needs_the_clients_capabilities_in_every_request(app: Application) -> laravel::Result<()> {
-    let token = User::named("Ada").await?.token(&["notes"], false).await?;
+    let token = User::named("Ada")
+        .await?
+        .token(&[Area::Notes], Access::ReadWrite)
+        .await?;
     let sent = |meta: Value| {
         app.post("/mcp")
             .header("authorization", format!("Bearer {token}"))
@@ -469,7 +510,10 @@ async fn the_newest_version_needs_the_clients_capabilities_in_every_request(app:
 
 #[laravel::test(app = common::create)]
 async fn older_versions_name_their_version_in_a_header_after_initialize(app: Application) -> laravel::Result<()> {
-    let token = User::named("Ada").await?.token(&["notes"], false).await?;
+    let token = User::named("Ada")
+        .await?
+        .token(&[Area::Notes], Access::ReadWrite)
+        .await?;
     let ping = |version: Option<&str>| {
         let mut request = app.post("/mcp").header("authorization", format!("Bearer {token}"));
         if let Some(version) = version {
@@ -497,7 +541,10 @@ async fn older_versions_name_their_version_in_a_header_after_initialize(app: App
 
 #[laravel::test(app = common::create)]
 async fn the_newest_version_may_keep_the_tool_list_only_for_its_token(app: Application) -> laravel::Result<()> {
-    let token = User::named("Ada").await?.token(&["notes"], false).await?;
+    let token = User::named("Ada")
+        .await?
+        .token(&[Area::Notes], Access::ReadWrite)
+        .await?;
 
     let tools = rpc(&app, &token, "tools/list", json!({})).await.json();
     assert_eq!(tools["result"]["ttlMs"], 0);
@@ -512,7 +559,10 @@ async fn the_newest_version_may_keep_the_tool_list_only_for_its_token(app: Appli
 
 #[laravel::test(app = common::create)]
 async fn every_answer_of_the_newest_version_names_the_application(app: Application) -> laravel::Result<()> {
-    let token = User::named("Ada").await?.token(&["notes"], false).await?;
+    let token = User::named("Ada")
+        .await?
+        .token(&[Area::Notes], Access::ReadWrite)
+        .await?;
     let server = json!({ "name": laravel::config().app.name, "version": env!("CARGO_PKG_VERSION") });
 
     for (method, params) in [
@@ -535,7 +585,10 @@ async fn every_answer_of_the_newest_version_names_the_application(app: Applicati
 
 #[laravel::test(app = common::create)]
 async fn what_isnt_a_single_request_gets_the_protocols_answer(app: Application) -> laravel::Result<()> {
-    let token = User::named("Ada").await?.token(&["notes"], false).await?;
+    let token = User::named("Ada")
+        .await?
+        .token(&[Area::Notes], Access::ReadWrite)
+        .await?;
     let authorized =
         |request: laravel::testing::TestRequest| request.header("authorization", format!("Bearer {token}"));
 
@@ -593,24 +646,27 @@ async fn a_token_sees_only_the_tools_of_its_areas_that_its_user_may_use(app: App
     .await?;
 
     assert_eq!(
-        listed(&app, &ada.token(&["notes"], false).await?).await,
+        listed(&app, &ada.token(&[Area::Notes], Access::ReadWrite).await?).await,
         ["notes_list", "notes_add"]
     );
-    assert_eq!(listed(&app, &ada.token(&["notes"], true).await?).await, ["notes_list"]);
-    let everything = boss.token(&["notes", "admin"], false).await?;
+    assert_eq!(
+        listed(&app, &ada.token(&[Area::Notes], Access::Read).await?).await,
+        ["notes_list"]
+    );
+    let everything = boss.token(&[Area::Notes, Area::Admin], Access::ReadWrite).await?;
     assert_eq!(
         listed(&app, &everything).await,
         ["notes_list", "notes_add", "admin_users_count", "admin_request_shown"]
     );
     assert_eq!(
-        listed(&app, &boss.token(&["notes"], false).await?).await,
+        listed(&app, &boss.token(&[Area::Notes], Access::ReadWrite).await?).await,
         ["notes_list", "notes_add"]
     );
 
     let tools = rpc(&app, &everything, "tools/list", json!({})).await.json();
     assert_eq!(
         tools.pointer("/result/tools/0/description"),
-        Some(&json!("[notes.list] Your notes."))
+        Some(&json!("Your notes, Boss."))
     );
     assert_eq!(
         tools.pointer("/result/tools/0/annotations"),
@@ -635,7 +691,7 @@ async fn a_token_sees_only_the_tools_of_its_areas_that_its_user_may_use(app: App
     assert_eq!(listed(&app, &everything).await, ["notes_list", "notes_add"]);
     for (token, tool) in [
         (&everything, "admin_users_count"),
-        (&ada.token(&["notes"], true).await?, "notes_add"),
+        (&ada.token(&[Area::Notes], Access::Read).await?, "notes_add"),
     ] {
         rpc(&app, token, "tools/call", json!({ "name": tool }))
             .await
@@ -652,7 +708,7 @@ async fn a_token_sees_only_the_tools_of_its_areas_that_its_user_may_use(app: App
 #[laravel::test(app = common::create)]
 async fn a_tool_does_its_work_and_every_write_is_logged(app: Application) -> laravel::Result<()> {
     let ada = User::named("Ada").await?;
-    let token = ada.token(&["notes"], false).await?;
+    let token = ada.token(&[Area::Notes], Access::ReadWrite).await?;
 
     let added = call(
         &app,
@@ -709,7 +765,7 @@ async fn a_tool_does_its_work_and_every_write_is_logged(app: Application) -> lar
         log.iter()
             .all(|action| action.holder_id == ada.id && action.holder_name == "Ada" && action.tool == "notes_add")
     );
-    assert_eq!(log[0].token_name, "Laptop");
+    assert!(matches!(&log[0].origin(), Origin::Token { id: Some(_), name } if name == "Laptop"));
     assert_eq!(
         log[0].arguments.0,
         json!({ "body": "Milk", "New_Password": "[removed]" }),
@@ -717,8 +773,65 @@ async fn a_tool_does_its_work_and_every_write_is_logged(app: Application) -> lar
     );
 
     // A revoked token's entries stay, still naming it...
-    McpToken::query().delete().await?;
-    assert_eq!(McpAction::find_or_fail(log[0].id).await?.token_id, None);
+    ApiToken::query().delete().await?;
+    let kept = McpAction::find_or_fail(log[0].id).await?.origin();
+    assert_eq!(
+        kept,
+        Origin::Token {
+            id: None,
+            name: "Laptop".to_owned()
+        }
+    );
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn arguments_that_dont_fit_are_named_field_by_field(app: Application) -> laravel::Result<()> {
+    let token = User::named("Ada")
+        .await?
+        .token(&[Area::Notes], Access::ReadWrite)
+        .await?;
+
+    // A field left out or of the wrong type is named by its rule, not refused as arguments that don't fit the schema...
+    for (arguments, field, message) in [
+        (json!({}), "body", "The body field is required."),
+        (Value::Null, "body", "The body field is required."),
+        (json!({ "body": 5 }), "body", "The body field must be a string."),
+        (
+            json!({ "body": "Milk", "color": "pink" }),
+            "color",
+            ARGUMENTS_UNREADABLE,
+        ),
+    ] {
+        let answer = rpc(
+            &app,
+            &token,
+            "tools/call",
+            json!({ "name": "notes_add", "arguments": arguments }),
+        )
+        .await
+        .json();
+
+        assert_eq!(answer.pointer("/result/isError"), Some(&json!(true)), "{arguments}");
+        assert_eq!(
+            answer.pointer(&format!("/result/structuredContent/errors/{field}/0")),
+            Some(&json!(message)),
+            "{arguments}: {answer}"
+        );
+    }
+    assert_eq!(Note::query().count().await?, 0);
+
+    // ...and a call whose parameters aren't a call at all is told so by the protocol...
+    for params in [
+        json!({ "name": 5 }),
+        json!({ "name": "notes_add", "arguments": ["Milk"] }),
+    ] {
+        legacy(&app, &token, "tools/call", params)
+            .await
+            .assert_ok()
+            .assert_json_path("error.code", -32602);
+    }
 
     Ok(())
 }
@@ -727,7 +840,7 @@ async fn a_tool_does_its_work_and_every_write_is_logged(app: Application) -> lar
 async fn a_tool_that_logs_its_request_shows_no_token(app: Application) -> laravel::Result<()> {
     let mut boss = User::named("Boss").await?;
     update!(boss { is_admin: true }).await?;
-    let token = boss.token(&["admin"], false).await?;
+    let token = boss.token(&[Area::Admin], Access::ReadWrite).await?;
 
     let answer = rpc(&app, &token, "tools/call", json!({ "name": "admin_request_shown" }))
         .await
@@ -741,29 +854,44 @@ async fn a_tool_that_logs_its_request_shows_no_token(app: Application) -> larave
     assert!(!shown.contains(secret), "{shown}");
     assert!(!shown.contains("secret_hash"), "{shown}");
     assert!(shown.contains(r#"path: "/mcp""#), "{shown}");
+    assert!(
+        shown.contains(&format!("token: {}", token.split('_').nth(1).unwrap())),
+        "{shown}"
+    );
 
     Ok(())
 }
 
 #[laravel::test(app = common::create)]
 async fn the_last_use_is_noted_at_most_once_a_minute(app: Application) -> laravel::Result<()> {
-    let token = User::named("Ada").await?.token(&["notes"], false).await?;
+    let token = User::named("Ada")
+        .await?
+        .token(&[Area::Notes], Access::ReadWrite)
+        .await?;
     let id: i64 = token.split('_').nth(1).unwrap().parse()?;
-    assert_eq!(McpToken::find_or_fail(id).await?.last_used_at, None);
+    assert_eq!(ApiToken::find_or_fail(id).await?.last_used_at, None);
 
     rpc(&app, &token, "ping", json!({})).await.assert_ok();
-    let first = McpToken::find_or_fail(id).await?.last_used_at.unwrap();
+    let first = ApiToken::find_or_fail(id).await?.last_used_at.unwrap();
     rpc(&app, &token, "ping", json!({})).await.assert_ok();
-    assert_eq!(McpToken::find_or_fail(id).await?.last_used_at, Some(first));
+    assert_eq!(ApiToken::find_or_fail(id).await?.last_used_at, Some(first));
 
     Ok(())
 }
 
 #[laravel::test(app = common::create)]
 async fn the_client_is_noted_as_it_introduces_itself(app: Application) -> laravel::Result<()> {
-    let token = User::named("Ada").await?.token(&["notes"], false).await?;
+    let token = User::named("Ada")
+        .await?
+        .token(&[Area::Notes], Access::ReadWrite)
+        .await?;
     let id: i64 = token.split('_').nth(1).unwrap().parse()?;
-    let client = async || McpToken::find_or_fail(id).await.map(|token| token.last_client);
+    let client = async || -> laravel::Result<Option<String>> {
+        let token = ApiToken::find_or_fail(id).await?;
+        let listed = serde_json::to_value(ListedToken::new::<Area>(token, String::new()).await?)?;
+
+        Ok(listed["last_client"].as_str().map(str::to_owned))
+    };
     let sent = |agent: &str, params: Value| {
         let version = params.pointer(&format!("/_meta/{}", VERSION_META.replace('/', "~1")));
         app.post("/mcp")
@@ -798,7 +926,9 @@ async fn the_client_is_noted_as_it_introduces_itself(app: Application) -> larave
     sent("node", json!({})).await.assert_ok();
     assert_eq!(client().await?.as_deref(), Some("claude-code 2.1.0"));
 
-    // ...as does the name in every request's `_meta` since 2026-07-28, kept without control characters and short...
+    // ...as does the name in every request's `_meta` since 2026-07-28, noted with the use a minute later, kept without
+    // control characters and short...
+    app.travel(61.seconds());
     let long = format!("cursor\u{7}{}", "x".repeat(300));
     sent(
         "node",
@@ -815,6 +945,7 @@ async fn the_client_is_noted_as_it_introduces_itself(app: Application) -> larave
     assert_eq!(noted.chars().count(), 255);
 
     // ...and without the invisible characters that would turn it around or pass it off as another client...
+    app.travel(61.seconds());
     sent(
         "node",
         json!({ "_meta": {
@@ -832,26 +963,29 @@ async fn the_client_is_noted_as_it_introduces_itself(app: Application) -> larave
 
 #[laravel::test(app = common::create)]
 async fn a_token_counts_as_connected_while_used_within_ten_minutes(app: Application) -> laravel::Result<()> {
-    let token = User::named("Ada").await?.token(&["notes"], false).await?;
+    let token = User::named("Ada")
+        .await?
+        .token(&[Area::Notes], Access::ReadWrite)
+        .await?;
     let id: i64 = token.split('_').nth(1).unwrap().parse()?;
-    let mut stored = McpToken::find_or_fail(id).await?;
-    assert!(!stored.is_connected());
+    let mut stored = ApiToken::find_or_fail(id).await?;
+    assert!(!is_connected(&stored));
 
     rpc(&app, &token, "ping", json!({})).await.assert_ok();
-    stored = McpToken::find_or_fail(id).await?;
-    assert!(stored.is_connected());
+    stored = ApiToken::find_or_fail(id).await?;
+    assert!(is_connected(&stored));
 
     update!(stored {
         last_used_at: Some(laravel::now().minus(11.minutes()).timestamp())
     })
     .await?;
-    assert!(!stored.is_connected());
+    assert!(!is_connected(&stored));
     update!(stored {
         last_used_at: Some(laravel::now().timestamp()),
-        expires_at: Some(laravel::now().minus(1.minutes()).timestamp())
+        expires_at: laravel::now().minus(1.minutes()).timestamp()
     })
     .await?;
-    assert!(!stored.is_connected() && stored.is_expired());
+    assert!(!is_connected(&stored) && stored.is_expired());
 
     Ok(())
 }
@@ -873,7 +1007,10 @@ async fn a_body_too_large_is_refused_before_anyone_signs_in(app: Application) ->
 
 #[laravel::test(app = common::create)]
 async fn the_applications_own_pages_may_call(app: Application) -> laravel::Result<()> {
-    let token = User::named("Ada").await?.token(&["notes"], false).await?;
+    let token = User::named("Ada")
+        .await?
+        .token(&[Area::Notes], Access::ReadWrite)
+        .await?;
 
     app.post("/mcp")
         .header("authorization", format!("Bearer {token}"))
@@ -888,7 +1025,10 @@ async fn the_applications_own_pages_may_call(app: Application) -> laravel::Resul
 
 #[laravel::test(app = common::create)]
 async fn a_token_makes_at_most_50_requests_a_minute_and_learns_when_to_go_on(app: Application) -> laravel::Result<()> {
-    let token = User::named("Ada").await?.token(&["notes"], false).await?;
+    let token = User::named("Ada")
+        .await?
+        .token(&[Area::Notes], Access::ReadWrite)
+        .await?;
     app.freeze_time();
 
     for _ in 0..50 {
@@ -898,7 +1038,19 @@ async fn a_token_makes_at_most_50_requests_a_minute_and_learns_when_to_go_on(app
     rpc(&app, &token, "ping", json!({}))
         .await
         .assert_status(429)
-        .assert_header("retry-after", "2");
+        .assert_header("retry-after", "2")
+        .assert_header("x-ratelimit-limit", "50")
+        .assert_header("x-ratelimit-remaining", "0")
+        .assert_header("content-type", "application/json")
+        .assert_json(json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "error": {
+                "code": -32000,
+                "message": "[mcp-access.try_again_in] Too many attempts. Try again in 2 seconds.",
+                "data": { "retryAfter": 2 }
+            }
+        }));
     app.travel(1.seconds());
     rpc(&app, &token, "ping", json!({})).await.assert_status(429);
     app.travel(200.milliseconds());
@@ -908,11 +1060,52 @@ async fn a_token_makes_at_most_50_requests_a_minute_and_learns_when_to_go_on(app
 }
 
 #[laravel::test(app = common::create)]
+async fn a_tool_that_has_to_wait_tells_for_how_long(app: Application) -> laravel::Result<()> {
+    let token = User::named("Ada")
+        .await?
+        .token(&[Area::Notes], Access::ReadWrite)
+        .await?;
+    app.freeze_time();
+
+    let busy = call(&app, &token, "notes_add", json!({ "body": "busy" })).await;
+    assert_eq!(busy.pointer("/result/isError"), Some(&json!(true)));
+    assert_eq!(
+        busy.pointer("/result/content/0/text"),
+        Some(&json!(
+            "[mcp-access.try_again_in] Too many attempts. Try again in 60 seconds."
+        ))
+    );
+    assert_eq!(
+        busy.pointer("/result/structuredContent"),
+        Some(&json!({ "retryAfter": 60 }))
+    );
+
+    // A tool that doesn't say how long gets no number made up for it...
+    let crowded = call(&app, &token, "notes_add", json!({ "body": "crowded" })).await;
+    assert_eq!(
+        crowded.pointer("/result/content/0/text"),
+        Some(&json!(
+            "[mcp-access.too_many_attempts] Too many attempts. Try again in a moment."
+        ))
+    );
+    assert_eq!(crowded.pointer("/result/structuredContent"), None);
+
+    let outcomes = McpAction::query().get().await?.into_iter().map(|action| action.outcome);
+    assert_eq!(outcomes.collect::<Vec<_>>(), [Outcome::Denied, Outcome::Denied]);
+    assert_eq!(Note::query().count().await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
 async fn a_holders_tokens_share_one_limit_and_others_keep_their_own(app: Application) -> laravel::Result<()> {
     let ada = User::named("Ada").await?;
-    let laptop = ada.token(&["notes"], false).await?;
-    let phone = ada.token(&["notes"], false).await?;
-    let grace = User::named("Grace").await?.token(&["notes"], false).await?;
+    let laptop = ada.token(&[Area::Notes], Access::ReadWrite).await?;
+    let phone = ada.token(&[Area::Notes], Access::ReadWrite).await?;
+    let grace = User::named("Grace")
+        .await?
+        .token(&[Area::Notes], Access::ReadWrite)
+        .await?;
     app.freeze_time();
 
     for token in [&laptop, &phone].into_iter().cycle().take(50) {
@@ -927,7 +1120,10 @@ async fn a_holders_tokens_share_one_limit_and_others_keep_their_own(app: Applica
 
 #[laravel::test(app = common::create)]
 async fn pruning_deletes_only_older_entries(app: Application) -> laravel::Result<()> {
-    let token = User::named("Ada").await?.token(&["notes"], false).await?;
+    let token = User::named("Ada")
+        .await?
+        .token(&[Area::Notes], Access::ReadWrite)
+        .await?;
     call(&app, &token, "notes_add", json!({ "body": "Milk" })).await;
     call(&app, &token, "notes_add", json!({ "body": "Eggs" })).await;
     let mut old = McpAction::query().order_by(McpAction::id.asc()).first_or_fail().await?;

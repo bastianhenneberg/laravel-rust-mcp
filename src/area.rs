@@ -1,144 +1,210 @@
-use laravel::validation::InvalidInput;
-use serde::Serialize;
+use std::fmt;
 
+use laravel::prelude::*;
+use laravel::validation::InvalidInput;
+use laravel_rust_api_tokens::{Ability, HasApiTokens};
+use serde::{Deserialize, Serialize};
+
+use crate::notice::Notice;
 use crate::settings::McpSettings;
 
-/// A part of the application that a token may be limited to, such as `users`, declared in code like a permission.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
-pub struct Area {
-    /// The stable key stored with each token, such as `users`.
-    pub name: &'static str,
-    /// What people read in the interface, such as "Users", or the key of its translation.
-    pub label: &'static str,
-    /// Whether a new token reaches the area unless its owner unticks it.
-    pub preselected: bool,
+/// The ability that lets a token change things: without it, a token sees only the tools that read.
+///
+/// Give it to the application's tokens through [`Access::ReadWrite`]; a holder whose
+/// [`may_grant`](HasApiTokens::may_grant) refuses it can only issue tokens that read, and their tokens stop writing.
+pub const WRITE: Ability = Ability::new("mcp:write", "mcp-access.tokens.write");
+
+/// How far a token may act within its areas.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum Access {
+    /// Only the tools that read.
+    Read,
+    /// Every tool of its areas, as far as its holder may.
+    ReadWrite,
 }
 
-impl Area {
-    /// Declare an area, usually as a `const`. A new token reaches it unless its owner unticks it.
-    #[must_use]
-    pub const fn new(name: &'static str, label: &'static str) -> Self {
-        Self {
-            name,
-            label,
-            preselected: true,
-        }
+/// The parts of the application a token may be limited to, usually an enum, so that code deciding who reaches which
+/// part matches every one of them:
+///
+/// ```
+/// use laravel_rust_api_tokens::Ability;
+/// use laravel_rust_mcp_access::McpArea;
+///
+/// #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+/// #[serde(rename_all = "snake_case")]
+/// pub enum Area {
+///     Notes,
+///     Admin,
+/// }
+///
+/// impl McpArea for Area {
+///     const ALL: &'static [Self] = &[Area::Notes, Area::Admin];
+///
+///     fn ability(self) -> Ability {
+///         const NOTES: Ability = Ability::new("notes", "Notes").preselected();
+///         const ADMIN: Ability = Ability::new("admin", "Administration");
+///
+///         match self {
+///             Area::Notes => NOTES,
+///             Area::Admin => ADMIN,
+///         }
+///     }
+/// }
+/// ```
+///
+/// Each area is an API token [`Ability`]: a token reaches an area while it has the area's ability and its holder may
+/// still [grant](HasApiTokens::may_grant) it. Declare the abilities as `const`s, so a misspelt name stops the build, and
+/// hand them to the API tokens' provider with [`abilities`](crate::abilities). The ability's name is stored with each
+/// token and its label shown on the pages; one that is [preselected](Ability::preselected) is ticked for a new token.
+pub trait McpArea: Copy + Eq + fmt::Debug + Send + Sync + 'static {
+    /// Every area, in the order the pages show them.
+    const ALL: &'static [Self];
+
+    /// The ability a token needs to reach the area.
+    fn ability(self) -> Ability;
+
+    /// The stable name stored with each token, the name of its [`ability`](Self::ability).
+    fn name(self) -> &'static str {
+        self.ability().name()
     }
 
-    /// An area a token reaches only when its owner ticks it, such as one that changes the whole installation.
+    /// The area whose ability is `ability`, if any, such as to answer [`HasApiTokens::may_grant`] with a `match`.
     #[must_use]
-    pub const fn opt_in(self) -> Self {
-        Self {
-            preselected: false,
-            ..self
-        }
+    fn of(ability: &Ability) -> Option<Self> {
+        Self::named(ability.name())
     }
+
+    /// The area stored as `name`, if the application still declares it.
+    #[must_use]
+    fn named(name: &str) -> Option<Self> {
+        Self::ALL.iter().copied().find(|area| area.name() == name)
+    }
+}
+
+/// The abilities of `A`'s areas and [`WRITE`], for the API tokens' provider next to the application's own:
+///
+/// ```ignore
+/// ApiTokensServiceProvider::new::<User>()
+///     .abilities(Abilities::new(laravel_rust_mcp_access::abilities::<Area>()))
+/// ```
+pub fn abilities<A: McpArea>() -> impl Iterator<Item = Ability> {
+    A::ALL.iter().map(|area| area.ability()).chain([WRITE])
+}
+
+/// An area as the pages and the switches know it, without the application's type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub(crate) struct DeclaredArea {
+    pub(crate) name: &'static str,
+    pub(crate) label: &'static str,
+    pub(crate) preselected: bool,
 }
 
 /// Every area the application declares, in the order its pages show them.
 #[derive(Debug, Clone, Default)]
-pub struct Areas {
-    areas: Vec<Area>,
-}
+pub(crate) struct Areas(Vec<DeclaredArea>);
 
 impl Areas {
-    /// The areas, in this order.
-    #[must_use]
-    pub fn new(areas: impl IntoIterator<Item = Area>) -> Self {
-        Self {
-            areas: areas.into_iter().collect(),
-        }
+    pub(crate) fn of<A: McpArea>() -> Self {
+        Self(
+            A::ALL
+                .iter()
+                .map(|area| {
+                    let ability = area.ability();
+                    DeclaredArea {
+                        name: ability.name(),
+                        label: ability.label(),
+                        preselected: ability.is_preselected(),
+                    }
+                })
+                .collect(),
+        )
     }
 
-    /// Every area, in this order.
-    pub fn iter(&self) -> impl Iterator<Item = &Area> {
-        self.areas.iter()
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &DeclaredArea> {
+        self.0.iter()
     }
 
     /// The area stored under `name`, if the application still declares it.
-    #[must_use]
-    pub fn find(&self, name: &str) -> Option<Area> {
-        self.areas.iter().find(|area| area.name == name).copied()
+    pub(crate) fn find(&self, name: &str) -> Option<DeclaredArea> {
+        self.0.iter().find(|area| area.name == name).copied()
     }
 
-    /// The areas `user` may use, and so may give a token, each marked when it is switched off for now.
-    ///
-    /// # Errors
-    ///
-    /// When [`McpHolder::reaches`] fails, such as when the user's permissions can't be read, or when the
-    /// [switches](McpSettings) can't be read.
-    pub async fn open_to(&self, user: &impl McpHolder) -> laravel::Result<Vec<OfferedArea>> {
-        let settings = McpSettings::current().await?;
-        let mut open = Vec::new();
-
-        for area in &self.areas {
-            if user.reaches(area).await? {
-                open.push(OfferedArea {
-                    area: *area,
-                    closed: settings.closes(area),
-                });
-            }
-        }
-
-        Ok(open)
+    /// The first name declared twice, if any.
+    pub(crate) fn duplicate(&self) -> Option<&'static str> {
+        self.0
+            .iter()
+            .enumerate()
+            .find(|(index, area)| self.0[..*index].iter().any(|earlier| earlier.name == area.name))
+            .map(|(_, area)| area.name)
     }
 }
 
 /// An area offered for a new token: one switched off, or all while MCP is, is shown but can't be chosen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct OfferedArea {
-    /// The area.
-    #[serde(flatten)]
-    pub area: Area,
+    /// The stable name stored with each token.
+    pub name: &'static str,
+    /// What people read on the page, or the key of its translation.
+    pub label: &'static str,
+    /// Whether a new token reaches it unless its owner unticks it.
+    pub preselected: bool,
     /// Whether it is switched off for now.
     pub closed: bool,
 }
 
-/// The kind of holder every application has: its users.
-pub const USER: &str = "user";
-
-/// Whoever holds tokens, as far as MCP needs to know them: the application's users, and later perhaps service accounts.
+/// The areas `holder` may give a token, each marked when it is switched off for now.
 ///
-/// Tokens and log entries keep the holder's [kind](McpHolder::holder_kind) and key, not a foreign key, so they don't go
-/// with a holder on their own: call [`revoke_all_of`](crate::revoke_all_of) wherever holders are deleted.
-pub trait McpHolder: Send + Sync + Sized + 'static {
-    /// The holder stored as `kind` under `id`, if there still is one, such as `User::query().find(id)` for [`USER`].
-    fn mcp_holder(kind: &str, id: i64) -> impl Future<Output = laravel::Result<Option<Self>>> + Send;
+/// # Errors
+///
+/// When [`HasApiTokens::grantable`] fails, such as when the holder's permissions can't be read, or when the
+/// [switches](McpSettings) can't be read.
+pub async fn offered_to<H: McpHolder>(holder: &H) -> laravel::Result<Vec<OfferedArea>> {
+    let settings = McpSettings::current().await?;
+    let asked: Vec<Ability> = H::Area::ALL.iter().map(|area| area.ability()).collect();
+    let granted = holder.grantable(asked).await?;
 
-    /// What kind of holder this is, stored with its tokens. [`USER`] unless the application has more than one kind.
-    fn holder_kind(&self) -> &'static str {
-        USER
-    }
+    Ok(H::Area::ALL
+        .iter()
+        .map(|area| area.ability())
+        .filter(|ability| granted.iter().any(|granted| granted.name() == ability.name()))
+        .map(|ability| OfferedArea {
+            name: ability.name(),
+            label: ability.label(),
+            preselected: ability.is_preselected(),
+            closed: settings.closes(ability.name()),
+        })
+        .collect())
+}
 
-    /// Its key among holders of its kind, such as `users.id`.
-    fn mcp_holder_id(&self) -> i64;
+/// Whoever holds tokens, as far as MCP needs to know them beyond [`HasApiTokens`]: the application's users, and perhaps
+/// service accounts.
+///
+/// A token reaches an area while its holder may [grant](HasApiTokens::may_grant) the area's ability, asked on every
+/// request, so a token never does more than its holder may now.
+pub trait McpHolder: HasApiTokens {
+    /// The application's areas.
+    type Area: McpArea;
 
     /// What the log calls it, kept with each entry so the entry still says who it was once the holder is gone.
     fn holder_name(&self) -> String;
 
-    /// Whether the user may use MCP at all right now, such as while their account is active and they hold the
-    /// application's permission for it. Checked on every request, so a token stops working the moment this no
-    /// longer holds.
+    /// Whether the holder may use MCP at all right now, such as while they hold the application's permission for it.
+    /// Checked on every request after the token, so a token stops working for MCP the moment this no longer holds.
     fn may_use_mcp(&self) -> impl Future<Output = laravel::Result<bool>> + Send;
 
-    /// Whether the user may use `area` themselves, such as through a permission. A token reaches an area only while
-    /// this holds, so a token never does more than its user.
-    fn reaches(&self, area: &Area) -> impl Future<Output = laravel::Result<bool>> + Send;
-
-    /// Runs `work`, everything a request does after it signed in, in the user's language. Without translations, as
+    /// Runs `work`, everything a request does after it signed in, in the holder's language. Without translations, as
     /// it is.
     fn speaking<T>(&self, work: impl Future<Output = T> + Send) -> impl Future<Output = T> + Send {
         work
     }
 
-    /// A text of the package in the user's language, such as `mcp-access.not_found`, whose English is `english`. Without
-    /// translations, the English.
-    fn translate(&self, key: &str, english: &str) -> String {
-        let _ = key;
-        english.to_owned()
+    /// What the package tells a client, in the holder's language. Without translations, the English.
+    fn translate(&self, notice: Notice) -> String {
+        notice.english().to_owned()
     }
 
-    /// Validation messages in the user's language. Without translations, as they are.
+    /// Validation messages in the holder's language. Without translations, as they are.
     fn translate_errors(&self, errors: InvalidInput) -> InvalidInput {
         errors
     }

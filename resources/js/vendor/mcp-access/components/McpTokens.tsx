@@ -1,7 +1,7 @@
 import { Link, router, useForm, usePage } from '@inertiajs/react';
 import { type ReactNode, useState } from 'react';
 
-import { type MessageKey, useTranslation } from '../i18n';
+import { useTranslation } from '../i18n';
 import { type McpActionEntry } from './McpActions';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -22,7 +22,7 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { ConfirmDialog, CopyButton, FormActions, FormSection, PasswordField } from '../frame';
 import { type McpTableColumn, type McpTableFilter, type McpTableProps, useDataTable } from '../ui';
 
-type Expiry = 'month' | 'quarter' | 'year' | 'never';
+type Access = 'read' | 'read_write';
 
 /** An area a token may be limited to, as the application declares it. */
 export interface Area {
@@ -38,14 +38,14 @@ export interface McpToken {
     id: number;
     name: string;
     areas: Pick<Area, 'name' | 'label'>[];
-    read_only: boolean;
+    access: Access;
     created_at: string;
     last_used_at: string | null;
     /** The client that used it last, as it introduced itself. */
     last_client: string | null;
     /** Used within the last ten minutes. */
     connected: boolean;
-    expires_at: string | null;
+    expires_at: string;
     expired: boolean;
     /** Where to revoke it; none for whoever may only look. */
     revoke: string | null;
@@ -60,7 +60,8 @@ export interface McpSection {
     actions: McpActionEntry[];
     /** The areas the user may give a token. */
     areas: Area[];
-    expiries: Expiry[];
+    /** How many days a new token may work, the first chosen at the start. */
+    lifetimes: number[];
     /** Whether MCP is switched on: off, tokens rest and no new one is made. */
     enabled: boolean;
     /** Where the new token is posted. */
@@ -73,13 +74,6 @@ interface Shown {
     plain: string;
     command?: string;
 }
-
-const EXPIRY_NAMES: Record<Expiry, MessageKey> = {
-    month: 'mcp-access.tokens.expiries.month',
-    quarter: 'mcp-access.tokens.expiries.quarter',
-    year: 'mcp-access.tokens.expiries.year',
-    never: 'mcp-access.tokens.expiries.never',
-};
 
 /**
  * Tokens of one holder: the list, making a new one, and the new one shown once. The user's own by default; another
@@ -211,7 +205,7 @@ export function McpTokenList({
                         </Badge>
                     )}
                     {token.expired && <Badge variant="destructive">{t('mcp-access.tokens.expired')}</Badge>}
-                    {token.read_only && <Badge variant="secondary">{t('mcp-access.tokens.read_only')}</Badge>}
+                    {token.access === 'read' && <Badge variant="secondary">{t('mcp-access.tokens.read_only')}</Badge>}
                 </div>
             ),
         },
@@ -257,7 +251,7 @@ export function McpTokenList({
             id: 'expires',
             header: t('mcp-access.tokens.columns.expires'),
             showFrom: 'lg',
-            cell: (token) => (token.expires_at ? date(token.expires_at) : t('mcp-access.tokens.never_expires')),
+            cell: (token) => date(token.expires_at),
         },
         // Without a token to revoke, as for whoever may only look, the column would stand empty...
         ...(tokens.some((token) => token.revoke)
@@ -328,8 +322,8 @@ function CreateDialog({ mcp, open, onClose }: { mcp: McpSection; open: boolean; 
     const { t, label } = useTranslation();
     const form = useForm({
         name: '',
-        expiry: 'quarter' as Expiry,
-        read_only: false,
+        expires_in_days: mcp.lifetimes[0],
+        access: 'read_write' as Access,
         areas: mcp.areas.filter(({ preselected, closed }) => preselected && !closed).map(({ name }) => name),
         current_password: '',
     });
@@ -375,21 +369,21 @@ function CreateDialog({ mcp, open, onClose }: { mcp: McpSection; open: boolean; 
                 <FieldDescription>{t('mcp-access.tokens.name_hint')}</FieldDescription>
                 <FieldError>{form.errors.name}</FieldError>
             </Field>
-            <FieldSet data-invalid={form.errors.expiry ? true : undefined}>
+            <FieldSet data-invalid={form.errors.expires_in_days ? true : undefined}>
                 <FieldLegend variant="label">{t('mcp-access.tokens.expiry')}</FieldLegend>
                 <RadioGroup
-                    value={form.data.expiry}
-                    onValueChange={(value) => form.setData('expiry', value as Expiry)}
+                    value={String(form.data.expires_in_days)}
+                    onValueChange={(value) => form.setData('expires_in_days', Number(value))}
                     className="flex flex-wrap gap-x-6 gap-y-3"
                 >
-                    {mcp.expiries.map((expiry) => (
-                        <Label key={expiry} className="font-normal">
-                            <RadioGroupItem value={expiry} />
-                            {t(EXPIRY_NAMES[expiry])}
+                    {mcp.lifetimes.map((days) => (
+                        <Label key={days} className="font-normal">
+                            <RadioGroupItem value={String(days)} />
+                            {t('mcp-access.tokens.days', { count: days })}
                         </Label>
                     ))}
                 </RadioGroup>
-                <FieldError>{form.errors.expiry}</FieldError>
+                <FieldError>{form.errors.expires_in_days}</FieldError>
             </FieldSet>
             <FieldSet data-invalid={form.errors.areas ? true : undefined}>
                 <FieldLegend variant="label">{t('mcp-access.tokens.areas')}</FieldLegend>
@@ -422,8 +416,8 @@ function CreateDialog({ mcp, open, onClose }: { mcp: McpSection; open: boolean; 
             <Field orientation="horizontal">
                 <Checkbox
                     id="mcp_read_only"
-                    checked={form.data.read_only}
-                    onCheckedChange={(checked) => form.setData('read_only', checked === true)}
+                    checked={form.data.access === 'read'}
+                    onCheckedChange={(checked) => form.setData('access', checked === true ? 'read' : 'read_write')}
                     aria-describedby="mcp_read_only_hint"
                 />
                 <FieldContent>
@@ -431,6 +425,7 @@ function CreateDialog({ mcp, open, onClose }: { mcp: McpSection; open: boolean; 
                         {t('mcp-access.tokens.read_only')}
                     </FieldLabel>
                     <FieldDescription id="mcp_read_only_hint">{t('mcp-access.tokens.read_only_hint')}</FieldDescription>
+                    <FieldError>{form.errors.access}</FieldError>
                 </FieldContent>
             </Field>
             <PasswordField

@@ -1,9 +1,9 @@
 [package]
 name = "laravel-rust-mcp-access"
-version = "0.1.3"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.99"
-description = "MCP for Laravel for Rust applications, with personal tokens that act with their user's own rights."
+description = "MCP for Laravel for Rust applications, over API tokens that act with their holder's own rights."
 license = "MIT"
 repository = "https://github.com/bastianhenneberg/laravel-rust-mcp-access"
 readme = "README.md"
@@ -27,17 +27,16 @@ include = [
 all-features = true
 features = ["laravel-rust/database-postgres"]
 
-# laravel::db::migrations! loads the migrations, no `mod` line does.
+# laravel::db::migrations! loads the tests' migrations, no `mod` line does. The package's own are `mod`s of the
+# upgrade's test, too.
 [package.metadata.cargo-shear]
-ignored-paths = ["database/migrations/*.rs", "tests/migrations/*.rs"]
+ignored-paths = ["tests/migrations/*.rs"]
 
 [dependencies]
 laravel-rust = { version = "0.2.0", default-features = false, features = ["database"] }
-# The framework's rate limiter, whose `Bucket` takes an attempt and gives it back: the endpoint counts a token before it
-# is looked up and returns the place when it works, which `laravel::rate_limit` alone can't. Not a crate more: it comes
-# with the framework, which re-exports it in part (MIT, laravel/rust-framework). Renamed, as the framework does,
-# because its library is called `laravel` too; the same requirement as `laravel-rust`, so it is the framework's own copy.
-laravel_cache = { package = "laravel-rust-cache", version = "0.2.0", default-features = false }
+# The tokens MCP clients sign in with (MIT, the same author): issuing, the stored hash, the checks of a request's
+# token and their limits all live there, so MCP keeps no token logic of its own.
+laravel-rust-api-tokens = { version = "0.2.0", default-features = false }
 # The official Rust SDK of the Model Context Protocol (Apache-2.0), for its message types only: the server is the
 # framework's route, so none of rmcp's transports or runtime come along.
 rmcp = { version = "3.12", default-features = false }
@@ -47,10 +46,12 @@ base64 = "0.23"
 # Both come with the framework already: the JSON-RPC messages, the tools' arguments and the log's stored arguments.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# RustCrypto's sha2 (MIT/Apache-2.0) and dalek's subtle (BSD-3-Clause): tokens are stored as SHA-256 of
-# the secret and compared in constant time.
-sha2 = "0.11"
-subtle = "2.6"
+# The JSON Schema of a tool's arguments, made from their type (MIT, the de facto standard, as rmcp uses it): a client
+# sees the same fields the server reads, and none can be forgotten.
+schemars = "1.2"
+# Which field of a tool's arguments didn't fit (MIT/Apache-2.0, dtolnay; the framework brings it through axum), so the
+# client reads "`enabled`: missing field" instead of only that the arguments don't fit.
+serde_path_to_error = "0.1"
 # Unicode's general categories (Apache-2.0), to refuse invisible format characters in names a client
 # reports; std has no general category lookup.
 unicode-general-category = "1.1"
@@ -62,8 +63,15 @@ tracing = "0.1"
 # same routes answer JSON.
 ui = ["laravel-rust/inertia"]
 
+# Until the API tokens' next release is on crates.io, the commit of it this release is built against.
+[patch.crates-io]
+laravel-rust-api-tokens = { git = "https://github.com/bastianhenneberg/laravel-rust-api-tokens", rev = "ac23c4736d502f3dc627a7c1eef2065158b2ac3a" }
+
 [dev-dependencies]
 laravel-rust = { version = "0.2.0", default-features = false, features = ["database", "database-postgres"] }
+schemars = "1.2"
+# The upgrade's test stores tokens as 0.1 did, as SHA-256 of their secret (RustCrypto, MIT/Apache-2.0).
+sha2 = "0.11"
 serde_json = "1"
 
 # Lint set of the Pragmatic Rust Guidelines (M-STATIC-VERIFICATION), plus the rules of AGENTS.md.

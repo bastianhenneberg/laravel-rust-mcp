@@ -11,7 +11,9 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             table.string("last_client").nullable();
         })
         .await?;
-    tx.query("UPDATE mcp_tokens SET holder_id = user_id").statement().await?;
+    tx.query("UPDATE mcp_tokens SET holder_id = user_id")
+        .statement()
+        .await?;
     tx.schema()
         .alter("mcp_tokens", |table| {
             table.big_integer("holder_id").change();

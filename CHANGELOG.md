@@ -4,6 +4,38 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
+## 0.2.0 – unreleased
+
+MCP clients sign in with API tokens of `laravel-rust-api-tokens` now; the package keeps no tokens of its own. The README's "Upgrading from 0.1" lists every step.
+
+### Changed
+
+- **Breaking:** tokens are API tokens. Issuing, storing, checking, the checksum, the expiry, the token limit and the limits on guessing (30 failures a minute and 100 lookups at once per address, as before) are the API tokens'. A token's areas are its abilities, and changing things is the ability `mcp:write`; a token reaches an area while its holder may still grant the area's ability, asked on every request.
+- **Breaking:** areas are an enum of the application implementing `McpArea`, each an API token `Ability`; `Area::new` and `opt_in` are gone. `McpHolder` builds on `HasApiTokens` and names the enum as `Area`; `mcp_holder`, `mcp_holder_id` and `reaches` are gone, `may_use_mcp` has no default.
+- **Breaking:** `NewToken` takes `access: Access` and `expires_in_days` instead of `read_only` and `expiry`, and `issue` returns the API tokens' `NewAccessToken`. `Expiry`, `Issued`, `McpToken`, `tokens_of`, `has_tokens`, `revoke_all_of`, `TokenLimit`, `LookupLimit`, `TOO_MANY_TOKENS`, `NAME_INVISIBLE` and `USER` are gone, and so are `max_tokens_per_holder` and `max_lookups_at_once` on the provider, whose `new` takes only the tools.
+- **Breaking:** `Tool::input_schema` returns a JSON object; `schema::<T>()` derives it from the arguments' type with `schemars`.
+- **Breaking:** where a log entry came from is `McpAction::origin()`, an `Origin`: a token with its id and name, or a person in the browser, each in columns of their own. `source` and `by` among the arguments are gone, and the table refuses an entry with both or neither.
+- **Breaking:** `McpHolder::translate` takes a `Notice`, the package's texts as an enum, instead of a key and its English.
+- **Breaking:** `McpSettings` has private fields and no `Deserialize`: `is_enabled`, `state` and `closes_area` read it, `with_enabled` and `with_state` change it.
+- **Breaking:** `Holder`'s `FromStr` fails with `InvalidHolder`, and `McpAdministration::made_by` is asked once for every person of a log page.
+- **Breaking:** the console's `mcp-access:issue-token`, `mcp-access:tokens` and `mcp-access:revoke-token` are gone; the API tokens' commands issue, list and revoke.
+- **Breaking:** the pages' new token form posts `access` and `expires_in_days`, and `McpTokensSection` takes `lifetimes` instead of `expiries`. A token always has an expiry.
+- A missing token is answered with `WWW-Authenticate: Bearer`, a wrong one with `Bearer error="invalid_token"` (RFC 6750), instead of `Bearer realm="mcp"`.
+- A request over a limit gets, besides `429` and `Retry-After`, a JSON-RPC error with code `-32000`, the time to wait in its message and as `data.retryAfter`; a tool that hits `laravel::rate_limit` answers with the time to wait in its text and as `structuredContent.retryAfter`. `Notice::TryAgainIn` (`mcp-access.try_again_in`, with `:seconds`) is new; `Notice::TooManyAttempts` stays for a `429` that doesn't say how long.
+- The client that last used a token is kept in `mcp_token_clients` and noted at most once a minute, or at once when the client introduces itself with `initialize`.
+
+### Added
+
+- The migration `mcp_tokens_become_api_tokens`: every token of 0.1 keeps working as the API token with the same id and hash, marked as issued without a checksum, so that with `accept_tokens_without_checksum` it and no other token may come without one; its areas are its abilities; one that never expired works for 365 days from the migration, counted in a warning in the log. A token whose id an API token already has can't move and is counted in the log, too. No new token gets the id of an old one, revoked ones included. Entries made in the browser keep who made them.
+- `WRITE`, `abilities::<A>()`, `Access`, `offered_to`, `reaches`, `access_of`, `is_connected`, `WRITE_CLOSED` (`mcp_access_write_closed` in `MESSAGES`), `Notice`, `Origin`, `InvalidHolder`, `schema`.
+- The application doesn't boot with two areas or two tools of one name.
+
+### Fixed
+
+- Arguments that miss a field or have one of the wrong type are named field by field, such as "The enabled field is required.", instead of only "The value doesn't fit the tool's schema." for all of them.
+- The warning that the areas' switches "were stored once, but can't be read now" is only logged when they were; a request that lost the race to store the first states no longer logs it.
+- The log page asks who made changes in the browser once per page, not once per entry.
+
 ## 0.1.3 – 2026-12-05
 
 ### Fixed

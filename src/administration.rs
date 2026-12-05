@@ -16,7 +16,8 @@ use laravel::prelude::*;
 use laravel::validation::ValidRequest;
 use serde::Serialize;
 
-use crate::{AreaState, Areas, McpSettings};
+use crate::area::Areas;
+use crate::{AreaState, McpSettings};
 
 /// The switches as a client reads them: whether MCP answers, and each area with its state, in the order the
 /// application declared them.
@@ -42,12 +43,12 @@ impl Switches {
             .map(|area| SwitchedArea {
                 name: area.name,
                 label: area.label,
-                state: settings.area(area),
+                state: settings.state_of(area.name),
             })
             .collect();
 
         Ok(Self {
-            enabled: settings.enabled,
+            enabled: settings.is_enabled(),
             areas,
         })
     }
@@ -109,20 +110,16 @@ pub async fn update(input: ValidRequest<SwitchedSettings>) -> laravel::Result<Re
         .into_iter()
         .filter(|(name, state)| *state != AreaState::On && declared.find(name).is_some())
         .collect();
-    McpSettings {
-        enabled: switched.enabled,
-        areas,
-    }
-    .save()
-    .await?;
+    McpSettings::switched(switched.enabled, areas).save().await?;
 
     #[cfg(feature = "ui")]
     if !request.wants_json() {
         inertia::flash(
             "toast",
-            Toast {
+            crate::ui::Toast {
                 r#type: "success",
                 message: "mcp-access.settings.saved",
+                replace: None,
             },
         )?;
         return Ok(redirect!(show).into_response());
@@ -131,11 +128,4 @@ pub async fn update(input: ValidRequest<SwitchedSettings>) -> laravel::Result<Re
     let _ = request;
 
     Ok(Json(Switches::current().await?).into_response())
-}
-
-#[cfg(feature = "ui")]
-#[derive(Serialize)]
-struct Toast {
-    r#type: &'static str,
-    message: &'static str,
 }

@@ -21,6 +21,8 @@ use laravel::db::{self, Condition, col};
 use laravel::prelude::*;
 use serde::Serialize;
 
+use laravel_rust_api_tokens::HasApiTokens;
+
 use crate::McpHolder;
 
 /// A holder of tokens as the lists and the URL name it, `<kind>:<id>` such as `user:5`: user 5 and service account
@@ -28,7 +30,7 @@ use crate::McpHolder;
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 #[serde(into = "String")]
 pub struct Holder {
-    /// The kind it is stored as, such as [`USER`](crate::USER).
+    /// The kind it is stored as, such as [`USER`](laravel_rust_api_tokens::USER).
     pub kind: String,
     /// Its key among holders of its kind.
     pub id: i64,
@@ -41,10 +43,18 @@ impl Holder {
         Self { kind: kind.into(), id }
     }
 
-    /// The holder `holder` is.
-    #[must_use]
-    pub fn of(holder: &impl McpHolder) -> Self {
-        Self::new(holder.holder_kind(), holder.mcp_holder_id())
+    /// The holder `holder` is, with its key as tokens store it.
+    ///
+    /// # Errors
+    ///
+    /// When its key doesn't fit a signed 64-bit integer, as no token can be stored for it.
+    pub fn of<H: HasApiTokens>(holder: &H) -> laravel::Result<Self> {
+        let id = holder
+            .token_holder_id()
+            .try_into()
+            .map_err(|_too_large| laravel::Error::msg("A token holder's key must fit a signed 64-bit integer."))?;
+
+        Ok(Self::new(holder.holder_kind(), id))
     }
 }
 
@@ -61,14 +71,27 @@ impl From<Holder> for String {
 }
 
 impl FromStr for Holder {
-    type Err = ();
+    type Err = InvalidHolder;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        let (kind, id) = text.split_once(':').ok_or(())?;
+        let (kind, id) = text.split_once(':').ok_or(InvalidHolder)?;
+        let id = id.parse().map_err(|_not_a_key| InvalidHolder)?;
 
-        Ok(Self::new(kind, id.parse().ok().ok_or(())?))
+        Ok(Self::new(kind, id))
     }
 }
+
+/// Text that names no holder: it isn't `<kind>:<id>` with a whole number as the id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InvalidHolder;
+
+impl fmt::Display for InvalidHolder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("A holder is written as <kind>:<id>, such as user:5.")
+    }
+}
+
+impl std::error::Error for InvalidHolder {}
 
 /// Whose tokens and log entries someone may learn of. Everyone else is left out of every list, count and filter, and
 /// asking for them by id answers as if they didn't exist.
@@ -187,15 +210,16 @@ pub trait McpAdministration: Send + Sync + 'static {
         None
     }
 
-    /// Who made a change in the browser, as `admin` may read it: by default `name`.
+    /// The names under which `admin` may read who made the changes in the browser on one page of the log, asked once
+    /// for all of `holders`, such as to hide someone `admin` may not learn of. A holder left out of the answer shows by
+    /// the name the entry keeps, as by default every one does.
     fn made_by(
         &self,
         admin: &Self::Admin,
-        by: &Holder,
-        name: &str,
-    ) -> impl Future<Output = laravel::Result<String>> + Send {
-        let _ = (admin, by);
-        std::future::ready(Ok(name.to_owned()))
+        holders: Vec<Holder>,
+    ) -> impl Future<Output = laravel::Result<HashMap<Holder, String>>> + Send {
+        let _ = (admin, holders);
+        std::future::ready(Ok(HashMap::new()))
     }
 
     /// After `admin` revoked tokens of `holder`, such as to note it in the log of a holder that works only through
@@ -239,7 +263,7 @@ impl<U: McpHolder + Authenticatable> McpAdministration for OwnTokens<U> {
     type Admin = U;
 
     fn visible(&self, admin: &U) -> impl Future<Output = laravel::Result<Visible>> + Send {
-        std::future::ready(Ok(Visible::Only(vec![Holder::of(admin)])))
+        std::future::ready(Holder::of(admin).map(|me| Visible::Only(vec![me])))
     }
 
     fn describe(
@@ -248,20 +272,20 @@ impl<U: McpHolder + Authenticatable> McpAdministration for OwnTokens<U> {
         holders: Vec<Holder>,
         _: Asking,
     ) -> impl Future<Output = laravel::Result<HashMap<Holder, Described>>> + Send {
-        let me = Holder::of(admin);
-
-        std::future::ready(Ok(holders
-            .into_iter()
-            .filter(|holder| *holder == me)
-            .map(|holder| {
-                let described = Described {
-                    name: admin.holder_name(),
-                    href: None,
-                    may_revoke: true,
-                };
-                (holder, described)
-            })
-            .collect()))
+        std::future::ready(Holder::of(admin).map(|me| {
+            holders
+                .into_iter()
+                .filter(|holder| *holder == me)
+                .map(|holder| {
+                    let described = Described {
+                        name: admin.holder_name(),
+                        href: None,
+                        may_revoke: true,
+                    };
+                    (holder, described)
+                })
+                .collect()
+        }))
     }
 }
 
@@ -279,7 +303,7 @@ pub(crate) trait Administer: Send + Sync {
     ) -> Boxed<'a, HashMap<Holder, Described>>;
     fn may_name_without_tokens<'a>(&'a self, request: &'a Request, holder: &'a Holder) -> Boxed<'a, bool>;
     fn kind_label(&self, kind: &str) -> Option<String>;
-    fn made_by<'a>(&'a self, request: &'a Request, by: &'a Holder, name: &'a str) -> Boxed<'a, String>;
+    fn made_by<'a>(&'a self, request: &'a Request, holders: Vec<Holder>) -> Boxed<'a, HashMap<Holder, String>>;
     fn revoked<'a>(&'a self, request: &'a Request, holder: &'a Holder, revoked: Revoked) -> Boxed<'a, ()>;
 }
 
@@ -317,8 +341,8 @@ impl<A: McpAdministration> Administer for Erased<A> {
         self.0.kind_label(kind)
     }
 
-    fn made_by<'a>(&'a self, request: &'a Request, by: &'a Holder, name: &'a str) -> Boxed<'a, String> {
-        Box::pin(async move { self.0.made_by(&admin::<A>(request).await?, by, name).await })
+    fn made_by<'a>(&'a self, request: &'a Request, holders: Vec<Holder>) -> Boxed<'a, HashMap<Holder, String>> {
+        Box::pin(async move { self.0.made_by(&admin::<A>(request).await?, holders).await })
     }
 
     fn revoked<'a>(&'a self, request: &'a Request, holder: &'a Holder, revoked: Revoked) -> Boxed<'a, ()> {
@@ -346,8 +370,8 @@ impl Administer for Nobody {
         None
     }
 
-    fn made_by<'a>(&'a self, _: &'a Request, _: &'a Holder, name: &'a str) -> Boxed<'a, String> {
-        Box::pin(std::future::ready(Ok(name.to_owned())))
+    fn made_by<'a>(&'a self, _: &'a Request, _: Vec<Holder>) -> Boxed<'a, HashMap<Holder, String>> {
+        Box::pin(std::future::ready(Ok(HashMap::new())))
     }
 
     fn revoked<'a>(&'a self, _: &'a Request, _: &'a Holder, _: Revoked) -> Boxed<'a, ()> {
@@ -375,25 +399,6 @@ impl fmt::Debug for Administration {
     }
 }
 
-/// The names of the application's tools that write, as the log's filter offers them, for the holder type the
-/// provider was made for.
-#[derive(Clone, Copy)]
-pub(crate) struct WritingTools(pub(crate) fn() -> Boxed<'static, Vec<&'static str>>);
-
-impl fmt::Debug for WritingTools {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("WritingTools")
-    }
-}
-
-pub(crate) fn writing_tools<U: McpHolder>() -> Boxed<'static, Vec<&'static str>> {
-    Box::pin(async {
-        let tools = laravel::resolve::<crate::Tools<U>>().await?;
-
-        Ok(tools
-            .iter()
-            .filter(|tool| tool.effect().writes())
-            .map(|tool| tool.name())
-            .collect())
-    })
-}
+/// The names of the application's tools that write, as the log's filter offers them.
+#[derive(Clone, Debug)]
+pub(crate) struct WritingTools(pub(crate) Vec<&'static str>);

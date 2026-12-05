@@ -6,7 +6,11 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             table.id();
             table.foreign_id("user_id").constrained().cascade_on_delete();
             // Kept after the token is revoked, with its name, so the log still says which one it was...
-            table.foreign_id("token_id").nullable().references("mcp_tokens").null_on_delete();
+            table
+                .foreign_id("token_id")
+                .nullable()
+                .references("mcp_tokens")
+                .null_on_delete();
             table.string("token_name");
             table.string("tool");
             table.jsonb("arguments");

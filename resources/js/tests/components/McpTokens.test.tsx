@@ -16,7 +16,7 @@ const token = {
         { name: 'notes', label: 'Notes' },
         { name: 'contacts', label: 'crm.contacts' },
     ],
-    read_only: true,
+    access: 'read' as const,
     created_at: '2026-12-01T10:00:00Z',
     last_used_at: null,
     expires_at: '2027-03-01T10:00:00Z',
@@ -34,7 +34,7 @@ const mcp: McpSection = {
         { name: 'notes', label: 'Notes', preselected: true, closed: false },
         { name: 'admin', label: 'Administration', preselected: false, closed: false },
     ],
-    expiries: ['month', 'quarter', 'year', 'never'],
+    lifetimes: [90, 30, 365],
     enabled: true,
     action: '/profile/mcp-tokens',
 };
@@ -136,6 +136,7 @@ describe.each(['de', 'en'])('MCP tokens (%s)', (locale) => {
 
         await user.type(within(dialog).getByLabelText(t('name')), 'Laptop');
         await user.click(within(dialog).getByLabelText('Administration'));
+        await user.click(within(dialog).getByLabelText(t('days', { count: '30' })));
         await user.click(within(dialog).getByLabelText(t('read_only')));
         await user.type(within(dialog).getByLabelText(t('password')), 'geheim');
         await user.click(create);
@@ -144,8 +145,8 @@ describe.each(['de', 'en'])('MCP tokens (%s)', (locale) => {
             mcp.action,
             {
                 name: 'Laptop',
-                expiry: 'quarter',
-                read_only: true,
+                expires_in_days: 30,
+                access: 'read',
                 areas: ['notes', 'admin'],
                 current_password: 'geheim',
             },

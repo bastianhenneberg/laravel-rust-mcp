@@ -1,21 +1,21 @@
 # Laravel Rust MCP Access
 
-MCP for applications built with [Laravel for Rust](https://laravel.com/rust/docs): clients such as Claude Code sign in with a personal token and act as its user. A token never does more than its user, reaches only the areas its owner chose, and every call that changes something is logged.
+MCP for applications built with [Laravel for Rust](https://laravel.com/rust/docs): clients such as Claude Code sign in with an API token of [`laravel-rust-api-tokens`](https://crates.io/crates/laravel-rust-api-tokens) and act as its holder. A token never does more than its holder, reaches only the areas its owner chose, and every call that changes something is logged.
 
 This is a community package. It is not made, maintained or endorsed by Laravel. Deutsch: [README.de.md](https://github.com/bastianhenneberg/laravel-rust-mcp-access/blob/main/README.de.md).
 
 ```rust,ignore
-use laravel_rust_mcp_access::{Area, McpAccessServiceProvider};
+use laravel_rust_api_tokens::{Abilities, ApiTokensServiceProvider};
+use laravel_rust_mcp_access::McpAccessServiceProvider;
 
-pub const NOTES: Area = Area::new("notes", "Notes");
-
-providers.add(McpAccessServiceProvider::new([NOTES], tools()));
+providers.add(ApiTokensServiceProvider::new::<User>().abilities(Abilities::new(laravel_rust_mcp_access::abilities::<Area>())));
+providers.add(McpAccessServiceProvider::<User>::new(tools()));
 routing.api(laravel_rust_mcp_access::routes::<User>).api_prefix("");
 ```
 
-- **A token is its user.** It reaches only the areas its owner chose, and in those only what the user may do there themselves, which your application decides with its own permissions.
-- **Safe tokens.** Stored as SHA-256 hashes, compared in constant time, with an expiry, optionally only for reading, at most 20 working ones per holder.
-- **Tools are your pages.** Each tool does what a page of your application does, through the same code and the same policy.
+- **A token is its holder.** It reaches only the areas its owner chose and still may grant, and in those only what the holder may do there themselves, which your application decides with its own permissions.
+- **API tokens.** Issued, stored, checked and limited by `laravel-rust-api-tokens`: hashed, with a checksum, an expiry and limits on guessing. Each area is one of their abilities, and changing things another one, `mcp:write`.
+- **Tools are your pages.** Each tool does what a page of your application does, through the same code and the same policy; its arguments' schema comes from their type, and what doesn't fit is named field by field.
 - **Everything that changes is logged,** in the same transaction, without passwords, keys and other secrets.
 - **Switches for the installation.** MCP as a whole, and each area on, reading only or off, on the package's settings page, as JSON or in the console.
 - **Everyone's tokens at a glance.** Pages with every token and the log, filtered, sorted and paged by the server, showing each person only the holders your application lets them see.
@@ -24,6 +24,8 @@ routing.api(laravel_rust_mcp_access::routes::<User>).api_prefix("");
 
 - Rust 1.99 or newer
 - `laravel-rust` 0.2 with a database driver, and the `features` table (`laravel::feature::table!()`), where the switches are kept
+- `laravel-rust-api-tokens` 0.2, set up as its README says, for the same holder type
+- `schemars` 1, to derive the schema of your tools' arguments
 - A `users` table, or whatever holds your tokens. The tests run on PostgreSQL.
 
 | Feature | Default | What it does |
@@ -47,22 +49,45 @@ npx shadcn@latest add badge button checkbox dialog field input label radio-group
 
 ## 2. Register the provider
 
-Declare the areas a token may be limited to, in the order your pages show them, and hand them to the provider with your tools:
+Declare the areas a token may be limited to as an enum, in the order your pages show them. Each area is an API token ability, so a misspelt name stops the build:
 
 ```rust,ignore
-use laravel_rust_mcp_access::{Area, McpAccessServiceProvider};
+use laravel_rust_api_tokens::{Abilities, Ability, ApiTokensServiceProvider};
+use laravel_rust_mcp_access::{McpAccessServiceProvider, McpArea};
 
-pub const NOTES: Area = Area::new("notes", "Notes");
-// A token reaches this one only when its owner ticks it...
-pub const ADMIN: Area = Area::new("admin", "Administration").opt_in();
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Area {
+    Notes,
+    Admin,
+}
+
+impl McpArea for Area {
+    const ALL: &'static [Self] = &[Area::Notes, Area::Admin];
+
+    fn ability(self) -> Ability {
+        // Ticked for a new token unless it is opt-in, as the administration is...
+        const NOTES: Ability = Ability::new("notes", "Notes").preselected();
+        const ADMIN: Ability = Ability::new("admin", "Administration");
+
+        match self {
+            Area::Notes => NOTES,
+            Area::Admin => ADMIN,
+        }
+    }
+}
 
 Application::configure()
     .with_providers(|providers| {
-        providers.add(McpAccessServiceProvider::new([NOTES, ADMIN], tools()));
+        providers.add(
+            ApiTokensServiceProvider::new::<User>()
+                .prefix("cm")
+                .abilities(Abilities::new(laravel_rust_mcp_access::abilities::<Area>())),
+        );
+        providers.add(McpAccessServiceProvider::<User>::new(tools()));
     })
 ```
 
-The labels may be keys of your translations. `secret_fields(["iban"])` keeps more fields out of the log, `max_tokens_per_holder(5)` changes the limit of 20, and `max_lookups_at_once(200)` the 100 tokens from one address looked up at once.
+`abilities::<Area>()` hands the API tokens every area and `WRITE` (`mcp:write`), which lets a token change things; add your application's own abilities next to them. The labels may be keys of your translations. `secret_fields(["iban"])` keeps more fields out of the log. How many tokens a holder may have, how long they work and how many guesses an address may make are the API tokens' settings. The application doesn't boot with two areas or two tools of one name.
 
 ## 3. Migrate
 
@@ -70,27 +95,25 @@ The labels may be keys of your translations. `secret_fields(["iban"])` keeps mor
 laravel migrate
 ```
 
-This creates `mcp_tokens` and `mcp_actions`.
+This creates `mcp_actions` and `mcp_token_clients`, which keeps the client that last used a token; the tokens are in the API tokens' `api_tokens`. Coming from 0.1, read [Upgrading from 0.1](#upgrading-from-01) first.
 
 ## 4. Connect users
 
-Implement `McpHolder` for whoever holds tokens, usually your user model:
+Implement `HasApiTokens` for whoever holds tokens, usually your user model, as the API tokens' README shows, and `McpHolder` on top:
 
 ```rust,ignore
-use laravel_rust_mcp_access::{Area, McpHolder, USER};
+use laravel_rust_api_tokens::{Ability, HasApiTokens};
+use laravel_rust_mcp_access::{McpArea, McpHolder};
+
+impl HasApiTokens for User {
+    // find_token_holder, token_holder_id... as for any API token, and which areas the user may give a token:
+    fn may_grant(&self, ability: &Ability) -> impl Future<Output = laravel::Result<bool>> + Send {
+        std::future::ready(Ok(Area::of(ability) != Some(Area::Admin) || self.is_admin))
+    }
+}
 
 impl McpHolder for User {
-    async fn mcp_holder(kind: &str, id: i64) -> laravel::Result<Option<Self>> {
-        if kind != USER {
-            return Ok(None);
-        }
-
-        User::query().find(id).await
-    }
-
-    fn mcp_holder_id(&self) -> i64 {
-        self.id
-    }
+    type Area = Area;
 
     fn holder_name(&self) -> String {
         self.name.clone()
@@ -100,18 +123,16 @@ impl McpHolder for User {
     fn may_use_mcp(&self) -> impl Future<Output = laravel::Result<bool>> + Send {
         std::future::ready(Ok(self.is_active))
     }
-
-    fn reaches(&self, area: &Area) -> impl Future<Output = laravel::Result<bool>> + Send {
-        std::future::ready(Ok(*area != ADMIN || self.is_admin))
-    }
 }
 ```
 
-`speaking`, `translate` and `translate_errors` are optional: they run a request in the user's language and translate the package's texts (keys such as `mcp-access.not_found`) and validation messages.
+A token reaches an area while it has the area's ability and its holder may still grant it, asked on every request, so taking a permission away takes it from the user's tokens at once. Likewise `mcp:write`: a holder whose `may_grant` refuses it issues only tokens that read, and their tokens stop writing.
 
-Tokens and log entries keep the holder's kind and key rather than a foreign key, so the log stays readable after an account is gone. Delete an account's tokens with it: call `revoke_all_of(USER, &ids)` wherever accounts are deleted.
+`speaking`, `translate` and `translate_errors` are optional: they run a request in the user's language and translate what the package tells a client (`Notice`, with keys such as `mcp-access.not_found`) and validation messages. `mcp-access.try_again_in` holds `:seconds`, which the package fills in after translating.
 
-Users needn't be the only holders. Another kind, such as a service account that works only through tokens, implements `McpHolder` too, with its own `holder_kind` and `mcp_holder` answering only for that kind. An enum over both kinds, implementing `McpHolder` by asking whichever it is, is then what the endpoint and the tools work with (`routes::<Actor>`, `Tool<Actor>`).
+Log entries keep the holder's kind and key rather than a foreign key, so the log stays readable after an account is gone. Revoke an account's tokens with it, as the API tokens' README says.
+
+Users needn't be the only holders. Another kind, such as a service account that works only through tokens, implements both traits too, with its own `holder_kind`. An enum over both kinds, implementing them by asking whichever it is, is then what the endpoint and the tools work with (`routes::<Actor>`, `Tool<Actor>`).
 
 ## 5. What only your application knows
 
@@ -136,7 +157,7 @@ Your tools, who may look after MCP, and whose tokens they see. Mount the endpoin
 Whose tokens and log entries each person on the token pages sees, and whose tokens they may revoke, your application answers through `McpAdministration` (see [Looking after tokens](#looking-after-tokens)). An application whose only holders are its users and where everyone looks after just their own tokens hands in `OwnTokens`:
 
 ```rust,ignore
-McpAccessServiceProvider::new([NOTES], tools()).administered_by(OwnTokens::<User>::new())
+McpAccessServiceProvider::<User>::new(tools()).administered_by(OwnTokens::<User>::new())
 ```
 
 Without either, the token pages show nothing.
@@ -194,23 +215,39 @@ Besides the pages for the tokens, the log and the settings, `vendor/mcp-access/c
 - 2025-11-25 and 2025-06-18 begin with `initialize`; every request after it names its version in `MCP-Protocol-Version`.
 - A version the server doesn't speak gets `400` with `-32022`, the versions it speaks and the one requested. A body that isn't JSON gets `400` with `-32700`.
 
-- A missing, wrong or expired token, or a user who may no longer use MCP, gets `401` with `WWW-Authenticate: Bearer realm="mcp"`, the same for every reason. The limit of 30 failed tokens a minute counts per address, as `request.ip()` gives it: over it, every token gets `429` with `Retry-After` without being looked up, working ones too, and the limit gives one attempt back every two seconds. Every failed token counts, also one looked up past the limit because it arrived at the same moment as others: after a burst, an address stays locked as long as its failures call for, about two seconds for each one over the limit. Besides, at most 100 tokens from one address are looked up at once: more at the same moment get `429` as well, working ones included. A working token gives its place back when its lookup ends, so clients that send in parallel from one address, such as agents behind a NAT, get in up to that number. A failed one keeps its place, and the places come back over the minute, so guesses sent at once stop after about 100 lookups. A request with more than one `Authorization` header gets `401` too: a proxy in between may have read another one.
-- A token makes up to 50 requests a minute, the whole minute at once if need be; past that it gets `429` with `Retry-After`, the seconds until it may go on. Bodies are limited to 256 KB, and a browser's request from another origin gets `403`.
+- The token is checked by the API tokens, with their limits: at most 30 failed tokens a minute per address and 100 looked up at once, a token in the URL or more than one `Authorization` header refused. A missing token gets `401` with `WWW-Authenticate: Bearer`; a wrong or expired one, or one whose holder may no longer use MCP, `401` with `Bearer error="invalid_token"`, the same for every reason.
+- A request over a limit gets `429` with `Retry-After` and, as its body, a JSON-RPC error with code `-32000`, a message such as "Too many attempts. Try again in 2 seconds." and the seconds as `data.retryAfter`, so clients that only read the body know how long to wait too. MCP leaves the body of an HTTP error open.
+- A holder's tokens make up to 50 requests a minute together, the whole minute at once if need be; past that they get `429` with `Retry-After`, the seconds until it may go on. Bodies are limited to 256 KB, and a browser's request from another origin gets `403`.
 - A tool the token may not use answers exactly like one that doesn't exist.
 
 ## Tools
 
-A tool implements `Tool<User>`: its name (`area_action`), its area, its `Effect`, a description in the user's language, the JSON Schema of its arguments, and `call`. Check the same policy as the page's handler before reading the arguments, then read them with `arguments::<T>()`, which applies `T`'s rules as a form would (rules that need a request, such as `current_password`, don't run). Errors become the client's answer: `404` as "not found", `403` as a missing permission, `InvalidInput` as the messages by field, anything else as an internal error, which is reported and not shown.
+A tool implements `Tool<User>`: its name (`area_action`), its area, its `Effect`, a description in the user's language, the JSON Schema of its arguments, and `call`. Derive the schema from the arguments' type, so it can't name other fields than the tool reads:
 
-The effect is what a call does: `Effect::Reads`, `Creates` (something new on every call, such as a record or a mail), `Updates` (sets something to what the arguments say) or `Deletes`. Tokens that may only read see only tools that read, every call of the others is logged, and clients learn from it whether a tool is read-only, may overwrite or remove something, and may be called twice safely (`readOnlyHint`, `destructiveHint`, `idempotentHint`), so they ask the user only when it matters. Every tool says `openWorldHint: false`: it works on the application's own data, not on an open world such as a web search.
+```rust,ignore
+#[laravel::input]
+#[derive(schemars::JsonSchema)]
+struct NewNote {
+    #[validate(required, max_length(200))]
+    body: String,
+}
 
-`call` also gets the request the call came in, as `McpRequest`. Its `extract::<T>()` gives what a handler would get as a parameter of type `T`, such as `Passwords<User>` to send a link.
+fn input_schema(&self) -> serde_json::Map<String, Value> {
+    laravel_rust_mcp_access::schema::<NewNote>()
+}
+```
+
+Check the same policy as the page's handler before reading the arguments, then read them with `arguments::<T>()`, which applies `T`'s rules as a form would (rules that need a request, such as `current_password`, don't run): a field left out gets its rule's message, such as "The enabled field is required.", and a value its rules let through but its type can't take gets `ARGUMENTS_UNREADABLE` under that field. Errors become the client's answer: `404` as "not found", `403` as a missing permission, `429` from `laravel::rate_limit` as how long to wait, in the text and as `structuredContent.retryAfter`, `InvalidInput` as the messages by field, anything else as an internal error, which is reported and not shown.
+
+The effect is what a call does: `Effect::Reads`, `Creates` (something new on every call, such as a record or a mail), `Updates` (sets something to what the arguments say) or `Deletes`. Tokens without `mcp:write` see only tools that read, every call of the others is logged, and clients learn from it whether a tool is read-only, may overwrite or remove something, and may be called twice safely (`readOnlyHint`, `destructiveHint`, `idempotentHint`), so they ask the user only when it matters. Every tool says `openWorldHint: false`: it works on the application's own data, not on an open world such as a web search.
+
+`call` also gets the request the call came in, as `McpRequest`, with the API token it came with (`token()`). Its `extract::<T>()` gives what a handler would get as a parameter of type `T`, such as `Passwords<User>` to send a link.
 
 ## The log
 
 A tool that does more than read runs in a transaction together with its entry in `mcp_actions` (`McpAction`), and a call that fails is logged after the rollback. The entry keeps only the arguments the tool's schema declares, without secrets, after Rails' `filter_parameters` and the OWASP Logging Cheat Sheet. A field is secret, whatever the case, when its name contains `passw`, `passphrase`, `secret`, `token`, `crypt`, `credential`, `authorization`, `bearer`, `cookie` or `certificate`; when one of its words is `pwd`, `apikey`, `otp`, `totp`, `pin`, `jwt`, `salt`, `ssn`, `cvv`, `cvc`, `sid`, `dsn` or `mnemonic`; when it ends in the word `key` or `code` (`api_key`, `privateKey`, `recovery_codes`), but not after a word such as `primary`, `sort`, `zip` or `status`; or when it names a session (`session`, `session_id`, but not `session_count`). Its texts and numbers become `[removed]`, nested ones included, while `true`, `false` and `null` stay, so a switch such as `password_reset` still shows. Long texts are shortened and anything above 4 KB is replaced by its size. Call `prune(before)` from a scheduled task to delete the entries made before `before`; one made exactly then stays.
 
-A change a person makes in the browser to a holder who works only through tokens belongs in the same log, so that it tells the whole story of that holder: `record_from_browser(&me, &holder, "service_accounts_update", arguments)` writes an entry with the source `Web`, no token, and `me` under `by` in its arguments. Only entries with the source `Web` are read that way: in an entry from a token, `by` is an argument like any other.
+A change a person makes in the browser to a holder who works only through tokens belongs in the same log, so that it tells the whole story of that holder: `record_from_browser(&me, &holder, "service_accounts_update", arguments)` writes an entry made by `me`. Where an entry came from is its `origin()`: `Origin::Token` with the token's id and name, or `Origin::Browser` with who made it. Each is kept in columns of its own, and the table refuses an entry with both or neither, so no argument of a tool can pass for either.
 
 ## Looking after tokens
 
@@ -240,13 +277,13 @@ impl McpAdministration for Administration {
 
 - `visible` says whose tokens and entries a person may learn of: `Everyone`, everyone's `Except` holders a query selects, or `Only` some. The lists, their counts and their filters leave out everyone else.
 - `describe` names the holders on a page. One it leaves out is left out of the page, and revoking its tokens, or asking for it by id, answers `404`; one it describes with `may_revoke: false` shows without the button, and revoking answers `403`. Whether they may revoke is only asked with `Asking::Revoking`: the log asks `Asking::Names` and needn't pay for it.
-- `may_name_without_tokens`, `kind_label`, `made_by` and `revoked` have defaults: a filter keeps a holder's name only while it holds a token, a holder has no kind next to its name, the log shows who changed something in the browser by their name, and nothing happens after revoking.
+- `may_name_without_tokens`, `kind_label`, `made_by` and `revoked` have defaults: a filter keeps a holder's name only while it holds a token, a holder has no kind next to its name, the log shows who changed something in the browser by their name (`made_by` is asked once for every such person on a page), and nothing happens after revoking.
 
-A holder appears in URLs and filters as `<kind>:<id>`, such as `user:5`.
+A holder appears in URLs and filters as `<kind>:<id>`, such as `user:5`; anything else doesn't parse, with `InvalidHolder`.
 
 ## Tokens
 
-`issue(&user, NewToken { .. })` makes a token and returns it once in plain text as `cm_<id>_<secret>`. Prove first that whoever asks is the user, such as with their password. The errors of `issue` are the framework's messages under `name` for an empty name or one longer than 255 characters, and the texts `NAME_INVISIBLE` (control or invisible characters, line separators or characters that show as blank in the name), `AREAS_REQUIRED`, `AREA_CLOSED` and `TOO_MANY_TOKENS`; the name is stored trimmed. `MESSAGES` lists every error of the package with a name, such as `mcp_access_area_closed`; translate them by these names, since the English text may change in a patch release. `Issued` keeps the token out of its debug output, and `McpRequest` keeps out its headers, so neither shows it in a log line. `tokens_of(&user)` lists a user's tokens, and `ListedToken` is a token as a page shows it, with the URL that revokes it.
+`issue(&user, NewToken { name, access, areas, expires_in_days })` issues an API token for MCP clients and returns it once in plain text. Prove first that whoever asks is the user, such as with their password. `access` is `Access::Read` or `Access::ReadWrite`, `areas` the areas it reaches, and without `expires_in_days` it works as long as the API tokens give a token. Its errors are `AREAS_REQUIRED` and `AREA_CLOSED` under `areas` (an area the holder may not grant, or switched off), `WRITE_CLOSED` under `access`, and the API tokens' own, such as for the name or too many tokens. `MESSAGES` lists the package's errors with a name, such as `mcp_access_area_closed`; translate them by these names, since the English text may change in a patch release. `offered_to(&user)` lists the areas a user may give a new token, `reaches`, `access_of` and `is_connected` tell about an `ApiToken`, and `ListedToken` is a token as a page shows it, with the URL that revokes it. `McpRequest` keeps the token's secret and its request's headers out of its debug output.
 
 ## The routes
 
@@ -256,7 +293,7 @@ A holder appears in URLs and filters as `<kind>:<id>`, such as `user:5`.
 | GET | `/mcp/settings` | the settings page | the switches and every area with its state |
 | PUT | `/mcp/settings` | back to the page | the switches as stored |
 | GET | `/mcp/tokens` | everyone's tokens | the tokens with their filters and pages |
-| DELETE | `/mcp/tokens/{mcp_token}` | back, with a toast | 204 |
+| DELETE | `/mcp/tokens/{api_token}` | back, with a toast | 204 |
 | DELETE | `/mcp/holders/{kind}/{id}/tokens` | back, with a toast | 204 |
 | GET | `/mcp/actions` | the log | the entries with their filters and pages |
 
@@ -268,14 +305,11 @@ A holder appears in URLs and filters as `<kind>:<id>`, such as `user:5`.
 
 | Command | What it does |
 | --- | --- |
-| `laravel mcp-access:issue-token <user> <name> --area <area>… [--expires month\|quarter\|year\|never] [--read-only]` | Issues a token to a user and prints it once. |
-| `laravel mcp-access:tokens [--user <user>]` | Lists the tokens, newest first. |
-| `laravel mcp-access:revoke-token <id>` | Revokes a token. |
 | `laravel mcp-access:log [--limit <n>]` | Shows the latest entries of the log. |
 | `laravel mcp-access:enable` / `laravel mcp-access:disable` | Switches MCP on or off. |
 | `laravel mcp-access:ui` | Writes the pages into `resources/js` (with `ui`). |
 
-A token issued in the console reaches no more than its user may, like one issued on a page.
+Tokens are issued, listed and revoked with the API tokens' commands, such as `laravel api-tokens:issue <user> Laptop --ability notes --ability mcp:write`. A token issued there reaches no more than its user may grant, like one issued on a page.
 
 ## Without Inertia
 
@@ -285,22 +319,23 @@ Leave the `ui` feature off: the endpoint and its tools don't need it, the routes
 use laravel::auth::Auth;
 use laravel::prelude::*;
 use laravel::view::{View, data, view};
-use laravel_rust_mcp_access::{Expiry, NewToken, issue, tokens_of};
+use laravel_rust_api_tokens::HasApiTokens;
+use laravel_rust_mcp_access::{Access, NewToken, issue};
 
 pub async fn index(auth: Auth<User>) -> laravel::Result<View> {
     let me = auth.user().await?.or_abort(401)?;
-    let tokens = tokens_of(&me).await?;
+    let tokens = me.tokens().await?;
 
     Ok(view("tokens.index", data! { tokens }))
 }
 
 pub async fn store(auth: Auth<User>) -> laravel::Result<View> {
     let me = auth.user().await?.or_abort(401)?;
-    let new = NewToken { name: "Laptop".into(), expiry: Expiry::Quarter, read_only: true, areas: vec!["notes".into()] };
-    // The secret is in `plain` this once and never again.
+    let new = NewToken { name: "Laptop".into(), access: Access::Read, areas: vec![Area::Notes], expires_in_days: None };
+    // The secret is in `plain_text_token` this once and never again.
     let issued = issue(&me, new).await?;
 
-    Ok(view("tokens.created", data! { plain => issued.plain }))
+    Ok(view("tokens.created", data! { plain => issued.plain_text_token.expose() }))
 }
 ```
 
@@ -310,10 +345,32 @@ For everyone's tokens and the log, `oversight::tokens::list` and `oversight::act
 
 After `cargo update`, run `laravel mcp-access:ui` with `ui`, so the pages in `resources/js` match the new version; `assert_ui_current` fails until you do.
 
+## Upgrading from 0.1
+
+0.2 keeps no tokens of its own: MCP clients sign in with API tokens. The migration `mcp_tokens_become_api_tokens` moves every token, and the tokens your users have keep working:
+
+1. Add `laravel-rust-api-tokens` and `schemars`, and set up the API tokens' provider before this one, with `.prefix("cm")`, `.abilities(Abilities::new(laravel_rust_mcp_access::abilities::<Area>()))` and **`.accept_tokens_without_checksum()`**: the tokens of 0.1 have no checksum. Only the moved tokens may come without one, marked as issued without it; a new token cut short is still turned away. Once every client has a new token, at the latest before the moved ones expire, drop that line, and the old ones stop working.
+2. Turn your `Area` constants into an enum implementing `McpArea`, with abilities of the **same names**: the moved tokens keep their areas under those names. `.opt_in()` becomes an ability without `.preselected()`, every other one gets `.preselected()`.
+3. `McpHolder` loses `mcp_holder`, `mcp_holder_id` and `reaches`: implement `HasApiTokens` instead, with `find_token_holder`, `token_holder_id` and `may_grant` answering for each area what `reaches` did. `may_use_mcp` has no default any more, and `translate` takes a `Notice`.
+4. `McpAccessServiceProvider::new` takes only the tools; `max_tokens_per_holder` and `max_lookups_at_once` are the API tokens' settings now.
+5. Tools: `area()` returns your enum, `input_schema()` a map, best `schema::<T>()` with `T` deriving `JsonSchema`.
+6. `issue` takes `NewToken { name, access, areas, expires_in_days }` and returns the API tokens' `NewAccessToken`. `Expiry`, `Issued`, `McpToken`, `tokens_of`, `has_tokens`, `revoke_all_of`, `TokenLimit`, `LookupLimit`, `TOO_MANY_TOKENS` and `NAME_INVISIBLE` are gone; their counterparts are the API tokens'. `USER` is `laravel_rust_api_tokens::USER`.
+7. The log: `McpAction::source` and `by` among the arguments are gone; read `origin()`. `McpAdministration::made_by` gets every person of a page at once and answers by holder. `McpSettings` has no public fields and isn't `Deserialize`: read `is_enabled()` and `state(area)`, change it with `with_enabled` and `with_state`.
+8. The console commands `mcp-access:issue-token`, `mcp-access:tokens` and `mcp-access:revoke-token` are gone: use `api-tokens:issue`, `api-tokens:list` and `api-tokens:revoke`.
+9. With `ui`, run `laravel mcp-access:ui`. A new token's form posts `access` (`read` or `read_write`) and `expires_in_days` instead of `read_only` and `expiry`, and the section takes `lifetimes`, the days to choose from, instead of `expiries`.
+
+What the migration does with each token:
+
+- Same id, same hash of its secret, same holder, name and times of use. Its areas become its abilities, and `mcp:write` is added unless it only read.
+- A token that never expired works for 365 days from the migration, the longest an API token may, and the migration logs a warning with their number; one with an expiry keeps it, an expired one stays expired, and a revoked one was deleted in 0.1 and stays gone. No new token gets the id of an old one, revoked ones included.
+- The client that used it last moves to `mcp_token_clients`.
+- An MCP token whose id an API token already has can't move. It stops working, its log entries keep its name but no longer its id, and the migration logs a warning with their number. Only applications that issued API tokens before can have such tokens; their holders need new ones.
+- The log keeps every entry: those made in the browser keep who made them in columns of their own, `by` leaves their arguments. An entry from before holders had kinds counts as made by a holder of its own kind.
+
 ## Limitations
 
-- **The token limit counts from the first token.** Issuing counts and creates under a lock on the holder's tokens, so requests at the same moment wait for each other. A holder without any token has nothing to lock yet: several first tokens issued at the very same moment may end over a limit below their number.
-- **Bound to the framework's rate limiter.** The limit on lookups at once takes and gives back places with `Bucket` from `laravel-rust-cache`, which the framework brings but doesn't re-export. The package asks for the same version as `laravel-rust`, so it is the framework's own copy, counting in the application's default cache store, and checks it with every framework release. Failed tokens count with `laravel::rate_limit`, which allows its 30 attempts at once and then gives one back every two seconds. With the database cache store, tokens arriving at once from one address cost some 50 cache queries each, and up to some 200 when hundreds arrive together, as the places they take and give back keep changing under each other; a token whose place or failure can't be counted for that reason gets `429` with `Retry-After: 1`.
+- **Switches broken before their first read.** That area states were stored at all is noted by the first read through `McpSettings` (the settings page, issuing a token, any MCP request). States stored without such a read, only by `feature::all()` or by 0.1.1 and earlier, that break or are deleted before one count as never stored and open every area; so do states that are deleted while the note itself is no longer JSON. Closing this would need the framework's feature store to write a value and its note together, which it doesn't offer publicly.
+- **The tokens' limits are the API tokens'.** Throttling, lookups at once and the token limit hold as `laravel-rust-api-tokens` describes them, with its own limitations.
 - **No sessions, no notifications.** The endpoint answers each request on its own; it sends nothing unasked.
 - **Clients from mid-2025 on.** Protocol version 2025-03-26 isn't offered: a client that speaks only that one, such as one built on the TypeScript SDK before 1.13, gets 2025-11-25 back from `initialize` and stops there with its own message. A request after `initialize` without `MCP-Protocol-Version` gets `400` with `-32020`.
 

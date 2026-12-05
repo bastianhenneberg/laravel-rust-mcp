@@ -5,19 +5,20 @@ use std::sync::Arc;
 use laravel::axum::extract::FromRequestParts;
 use laravel::axum::http::request::Parts;
 use laravel::validation::{InvalidInput, Validate};
+use laravel_rust_api_tokens::ApiToken;
+use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
-use serde_json::Value;
+use serde_json::{Map, Value};
 
-use crate::area::{Area, McpHolder};
-use crate::token::{Logged, McpToken};
+use crate::area::McpHolder;
 
 /// What [`Tool::call`] returns: the tool's result as JSON, which the client gets as text and as structured content.
 pub type Called<'a> = Pin<Box<dyn Future<Output = laravel::Result<Value>> + Send + 'a>>;
 
 /// Something an MCP client may do as its user, such as listing users.
 ///
-/// Each tool belongs to an [`Area`]; a token sees it only while it reaches that area, its user may use it, and, for a
-/// tool whose [effect](Tool::effect) is more than reading, the token may write.
+/// Each tool belongs to one of the application's [areas](crate::McpArea); a token sees it only while it reaches that
+/// area, and, for a tool whose [effect](Tool::effect) is more than reading, the token may [write](crate::WRITE).
 ///
 /// A tool does what the matching page does, through the same code: it checks the same policy as the handler
 /// **before** it reads its [`arguments`], so that errors don't tell a stranger that a hidden record exists.
@@ -30,7 +31,7 @@ pub trait Tool<U: McpHolder>: Send + Sync + 'static {
     fn name(&self) -> &'static str;
 
     /// The area it belongs to.
-    fn area(&self) -> Area;
+    fn area(&self) -> U::Area;
 
     /// What a call does. Tokens that may only read see only tools that [read](Effect::Reads), every call of the others
     /// is logged, and clients learn from it whether to ask the user first.
@@ -39,8 +40,9 @@ pub trait Tool<U: McpHolder>: Send + Sync + 'static {
     /// What it does, for the client and its model, in the user's language.
     fn description(&self, user: &U) -> String;
 
-    /// The JSON Schema of its arguments: an object, with `required` naming the fields it needs.
-    fn input_schema(&self) -> Value;
+    /// The JSON Schema of its arguments: an object, with `required` naming the fields it needs. Take it from the type
+    /// the tool reads its arguments as, with [`schema`]; a field marked `writeOnly` there stays out of the log.
+    fn input_schema(&self) -> Map<String, Value>;
 
     /// Does it as `user`, with the request the call came in.
     fn call<'a>(&'a self, user: &'a U, arguments: Value, request: &'a McpRequest) -> Called<'a>;
@@ -83,20 +85,20 @@ impl Effect {
 /// the token what it may do beyond its own area, such as an opt-in area the tool's checks depend on.
 ///
 /// Its debug output shows the method, the path and the token, but no header, since `Authorization` carries the token
-/// itself, and no hash of the token's secret.
+/// itself.
 pub struct McpRequest {
     parts: Parts,
-    token: McpToken,
+    token: ApiToken,
 }
 
 impl McpRequest {
-    pub(crate) const fn new(parts: Parts, token: McpToken) -> Self {
+    pub(crate) const fn new(parts: Parts, token: ApiToken) -> Self {
         Self { parts, token }
     }
 
-    /// The token the call came with.
+    /// The token the call came with, with the abilities its holder may still grant.
     #[must_use]
-    pub const fn token(&self) -> &McpToken {
+    pub const fn token(&self) -> &ApiToken {
         &self.token
     }
 
@@ -120,7 +122,7 @@ impl fmt::Debug for McpRequest {
         f.debug_struct("McpRequest")
             .field("method", &self.parts.method)
             .field("path", &self.parts.uri.path())
-            .field("token", &Logged(&self.token))
+            .field("token", &self.token.id)
             .finish_non_exhaustive()
     }
 }
@@ -142,6 +144,23 @@ impl<U: McpHolder> Tools<U> {
     pub(crate) fn iter(&self) -> impl Iterator<Item = &Arc<dyn Tool<U>>> {
         self.tools.iter()
     }
+
+    /// The names of the tools that write, as the log's filter offers them.
+    pub(crate) fn writing(&self) -> impl Iterator<Item = &'static str> {
+        self.tools
+            .iter()
+            .filter(|tool| tool.effect().writes())
+            .map(|tool| tool.name())
+    }
+
+    /// The first name two tools share, if any.
+    pub(crate) fn duplicate(&self) -> Option<&'static str> {
+        self.tools
+            .iter()
+            .enumerate()
+            .find(|(index, tool)| self.tools[..*index].iter().any(|earlier| earlier.name() == tool.name()))
+            .map(|(_, tool)| tool.name())
+    }
 }
 
 impl<U: McpHolder> Clone for Tools<U> {
@@ -160,33 +179,62 @@ impl<U: McpHolder> fmt::Debug for Tools<U> {
     }
 }
 
-/// The error under `arguments` when they don't fit the tool's schema, such as text where a number belongs.
-/// Listed in [`MESSAGES`](crate::MESSAGES).
-pub const ARGUMENTS_UNREADABLE: &str = "The arguments don't fit the tool's schema.";
+/// The error under a field whose value doesn't fit the tool's schema, such as text where a number belongs, or under
+/// `arguments` when they aren't an object. Listed in [`MESSAGES`](crate::MESSAGES).
+pub const ARGUMENTS_UNREADABLE: &str = "The value doesn't fit the tool's schema.";
 
-/// A tool's arguments as `T`, checked by `T`'s rules as a form would be.
+/// A tool's arguments as `T`, checked field by field by `T`'s rules, as a form would be: a missing field gets the
+/// message of its `required` rule under its own name, not one for the whole call.
 ///
 /// Rules that need a request don't run here, such as `authorize`, `current_password` or one that reads the route:
 /// check those in the code both the handler and the tool call.
 ///
 /// # Errors
 ///
-/// [`InvalidInput`] when the arguments don't fit `T`, with [`ARGUMENTS_UNREADABLE`], or break its rules.
+/// [`InvalidInput`] when the arguments break `T`'s rules, or, with [`ARGUMENTS_UNREADABLE`] under the field, don't
+/// fit its type.
 pub async fn arguments<T: DeserializeOwned + Validate + Sync>(arguments: Value) -> laravel::Result<T> {
-    let arguments = if arguments.is_null() {
-        Value::Object(serde_json::Map::new())
-    } else {
-        arguments
+    let arguments = match arguments {
+        Value::Null => Map::new(),
+        Value::Object(fields) => fields,
+        _ => return Err(InvalidInput::new().with("arguments", ARGUMENTS_UNREADABLE).into()),
     };
-    #[expect(
-        clippy::map_err_ignore,
-        reason = "serde's message names Rust types; the client gets one sentence in the words of the tool's schema"
-    )]
-    let input: T =
-        serde_json::from_value(arguments).map_err(|_| InvalidInput::new().with("arguments", ARGUMENTS_UNREADABLE))?;
-    input.validate().await?;
+    T::declared_rules().validate(&arguments).await?;
+
+    let input: T = serde_path_to_error::deserialize(Value::Object(arguments)).map_err(|error| {
+        let path = error.path().to_string();
+        let field = if path == "." { "arguments".to_owned() } else { path };
+        InvalidInput::new().with(field, ARGUMENTS_UNREADABLE)
+    })?;
 
     Ok(input)
+}
+
+/// The JSON Schema of `T` as a tool's [`input_schema`](Tool::input_schema), derived with `schemars`:
+///
+/// ```ignore
+/// #[derive(Deserialize, Validate, JsonSchema)]
+/// struct NewNote {
+///     #[validate(required, max_length(255))]
+///     body: String,
+/// }
+///
+/// fn input_schema(&self) -> Map<String, Value> {
+///     laravel_rust_mcp_access::schema::<NewNote>()
+/// }
+/// ```
+#[must_use]
+pub fn schema<T: JsonSchema>() -> Map<String, Value> {
+    let generator = schemars::generate::SchemaSettings::draft2020_12()
+        .with(|settings| settings.inline_subschemas = true)
+        .into_generator();
+
+    generator
+        .into_root_schema_for::<T>()
+        .to_value()
+        .as_object()
+        .cloned()
+        .unwrap_or_default()
 }
 
 #[cfg(test)]

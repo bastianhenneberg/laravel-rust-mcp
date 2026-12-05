@@ -14,6 +14,23 @@ use laravel::ErrorContext as _;
 use laravel::config::Section;
 use laravel::config::app::App;
 use laravel::console::{Console, command};
+use serde::Serialize;
+
+/// What the pages show after a change, as `flash.toast`: `message` is a key of the package's wording, `replace` what
+/// fills its placeholders.
+#[derive(Debug, Serialize)]
+pub(crate) struct Toast {
+    pub(crate) r#type: &'static str,
+    pub(crate) message: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) replace: Option<Count>,
+}
+
+/// The placeholder of a toast that counts, such as how many tokens were revoked.
+#[derive(Debug, Serialize)]
+pub(crate) struct Count {
+    pub(crate) count: u64,
+}
 
 /// The folders under `resources/js` that belong to the package.
 const FOLDERS: [&str; 2] = ["pages/vendor/mcp-access", "vendor/mcp-access"];

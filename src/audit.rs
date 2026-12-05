@@ -5,66 +5,97 @@ use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::area::{McpHolder, USER};
-use crate::token::McpToken;
+use laravel_rust_api_tokens::ApiToken;
 
-/// A call of a tool that does more than [read](crate::Effect::Reads), refused ones included.
+use crate::area::McpHolder;
+use crate::oversight::Holder;
+
+/// A call of a tool that does more than [read](crate::Effect::Reads), refused ones included, or a change the
+/// application logged from its pages with [`record_from_browser`].
 #[model]
 pub struct McpAction {
     /// Its key.
     pub id: i64,
-    /// What kind of holder made the call, such as [`USER`](crate::USER).
+    /// What kind of holder the change was made to or by, such as [`USER`](laravel_rust_api_tokens::USER).
     pub holder_type: String,
-    /// Whose token made the call, among holders of that kind; perhaps gone since.
+    /// Which holder of that kind; perhaps gone since.
     pub holder_id: i64,
     /// Their name at the time, readable after they are gone.
     pub holder_name: String,
-    /// The token, until it is revoked; none for a change in the browser.
-    pub token_id: Option<i64>,
-    /// The token's name when it made the call; empty for a change in the browser.
-    pub token_name: String,
-    /// The tool, such as `users_update`.
+    /// The tool, such as `users_update`, or the action the application named.
     pub tool: String,
     /// The arguments the tool declares, without secrets, long texts shortened; see [`Tool::input_schema`](crate::Tool::input_schema).
     pub arguments: Json<Value>,
     /// How it ended.
     pub outcome: Outcome,
-    /// Where it came from.
-    #[default]
-    pub source: Source,
+    token_id: Option<i64>,
+    token_name: Option<String>,
+    by_type: Option<String>,
+    by_id: Option<i64>,
+    by_name: Option<String>,
     /// When.
     pub created_at: Timestamp,
 }
 
 /// Where a logged change came from.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, serde::Deserialize, Enum)]
-#[serde(rename_all = "snake_case")]
-pub enum Source {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Origin {
     /// A call through a token.
-    #[default]
-    Mcp,
-    /// A page of the application, for a change the application wants in the log as well, such as one to an account
-    /// that works only through tokens. See [`record_from_browser`].
-    Web,
+    Token {
+        /// The token, until it is revoked.
+        id: Option<i64>,
+        /// Its name when it made the call.
+        name: String,
+    },
+    /// A page of the application.
+    Browser {
+        /// Who made the change.
+        by: Holder,
+        /// Their name at the time.
+        name: String,
+    },
+}
+
+impl McpAction {
+    /// Where the change came from.
+    #[must_use]
+    pub fn origin(&self) -> Origin {
+        // A check in the table keeps either the token's columns or those of who made it in the browser...
+        match (&self.by_type, self.by_id) {
+            (Some(kind), Some(id)) => Origin::Browser {
+                by: Holder::new(kind, id),
+                name: self.by_name.clone().unwrap_or_default(),
+            },
+            _ => Origin::Token {
+                id: self.token_id,
+                name: self.token_name.clone().unwrap_or_default(),
+            },
+        }
+    }
 }
 
 /// How a call ended.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize, Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
 pub enum Outcome {
     /// It did what was asked.
     Done,
     /// The arguments broke a rule.
     Invalid,
-    /// The user may not do it, or the record wasn't found.
+    /// The holder may not do it, or the record wasn't found.
     Denied,
     /// Something went wrong.
     Failed,
 }
 
+impl Outcome {
+    /// Every outcome, in the order a filter offers them.
+    pub const ALL: &'static [Outcome] = &[Outcome::Done, Outcome::Invalid, Outcome::Denied, Outcome::Failed];
+}
+
 pub(crate) async fn record(
     holder: &impl McpHolder,
-    token: &McpToken,
+    token: &ApiToken,
     tool: &str,
     arguments: &Value,
     outcome: Outcome,
@@ -73,33 +104,16 @@ pub(crate) async fn record(
         holder_type: token.holder_type.clone(),
         holder_id: token.holder_id,
         holder_name: holder.holder_name(),
-        token_id: Some(token.id),
-        token_name: token.name.clone(),
         tool: tool.to_owned(),
         arguments: Json(arguments.clone()),
         outcome,
+        token_id: Some(token.id),
+        token_name: Some(token.name.clone()),
         created_at: laravel::now().timestamp(),
     })
     .await?;
 
     Ok(())
-}
-
-/// Where an entry made in the browser keeps who made it, among its `arguments`.
-pub(crate) const MADE_BY: &str = "by";
-
-/// Who made a change in the browser, as the log keeps it.
-#[derive(Serialize, Deserialize)]
-pub(crate) struct MadeBy {
-    /// Their kind of holder; entries from before there were several kinds name none, and were made by users.
-    #[serde(default = "user")]
-    pub(crate) kind: String,
-    pub(crate) id: i64,
-    pub(crate) name: String,
-}
-
-fn user() -> String {
-    USER.to_owned()
 }
 
 /// Logs a change made in the browser to `holder`, such as setting up a service account or issuing it a token, as
@@ -110,32 +124,24 @@ fn user() -> String {
 ///
 /// # Errors
 ///
-/// When the entry can't be written.
+/// When the entry can't be written, or a holder's key doesn't fit a signed 64-bit integer.
 pub async fn record_from_browser(
     by: &impl McpHolder,
     holder: &impl McpHolder,
     action: &str,
     arguments: Value,
 ) -> laravel::Result<()> {
-    let mut arguments = arguments;
-    if let Some(fields) = arguments.as_object_mut() {
-        let by = MadeBy {
-            kind: by.holder_kind().to_owned(),
-            id: by.mcp_holder_id(),
-            name: by.holder_name(),
-        };
-        fields.insert(MADE_BY.to_owned(), serde_json::to_value(by)?);
-    }
+    let made_by = Holder::of(by)?;
     create!(McpAction {
         holder_type: holder.holder_kind(),
-        holder_id: holder.mcp_holder_id(),
+        holder_id: Holder::of(holder)?.id,
         holder_name: holder.holder_name(),
-        token_id: None::<i64>,
-        token_name: "",
         tool: action.to_owned(),
         arguments: Json(arguments),
         outcome: Outcome::Done,
-        source: Source::Web,
+        by_type: Some(made_by.kind),
+        by_id: Some(made_by.id),
+        by_name: Some(by.holder_name()),
         created_at: laravel::now().timestamp(),
     })
     .await?;
@@ -250,7 +256,7 @@ const LARGEST_ENTRY: usize = 4 * 1024;
 /// read as if it had been used, such as an email address a tool never changes. Secrets are removed, long texts
 /// shortened, and anything still larger than [`LARGEST_ENTRY`] is replaced by a note of its size, so a client
 /// can't fill the log.
-pub(crate) fn loggable(schema: &Value, arguments: &Value, secrets: &SecretFields) -> Value {
+pub(crate) fn loggable(schema: &serde_json::Map<String, Value>, arguments: &Value, secrets: &SecretFields) -> Value {
     let declared = schema.get("properties").and_then(Value::as_object);
     let kept: serde_json::Map<String, Value> = arguments
         .as_object()
@@ -330,7 +336,10 @@ mod tests {
 
     #[test]
     fn long_texts_are_shortened_and_a_large_entry_becomes_its_size() {
-        let schema = json!({ "properties": { "body": {}, "tags": {} } });
+        let schema = json!({ "properties": { "body": {}, "tags": {} } })
+            .as_object()
+            .cloned()
+            .unwrap();
 
         let logged = loggable(
             &schema,
@@ -361,7 +370,10 @@ mod tests {
             "apikey": {}, "oneTimeCode": {}, "otp": {}, "pin": {}, "pinned": {}, "credentials": {}, "cookie": {},
             "session_id": {}, "country": {}, "passwd": {}, "pwd": {}, "passphrase": {}, "bearer": {}, "jwt": {},
             "cvv": {}, "ssn": {}, "session": {},
-        } });
+        } })
+        .as_object()
+        .cloned()
+        .unwrap();
 
         let logged = loggable(
             &schema,
@@ -440,7 +452,7 @@ mod tests {
             "keywords",
             "spinner",
         ];
-        let schema = json!({ "properties": names.iter().map(|name| ((*name).to_owned(), json!({}))).collect::<serde_json::Map<_, _>>() });
+        let schema = json!({ "properties": names.iter().map(|name| ((*name).to_owned(), json!({}))).collect::<serde_json::Map<_, _>>() }).as_object().cloned().unwrap();
         let arguments: serde_json::Map<_, _> = names.iter().map(|name| ((*name).to_owned(), json!("kept"))).collect();
         let arguments = serde_json::Value::Object(arguments);
 
@@ -449,7 +461,10 @@ mod tests {
 
     #[test]
     fn an_application_keeps_its_own_secrets_out_too() {
-        let schema = json!({ "properties": { "IBAN": {}, "card_number": {}, "name": {} } });
+        let schema = json!({ "properties": { "IBAN": {}, "card_number": {}, "name": {} } })
+            .as_object()
+            .cloned()
+            .unwrap();
         let secrets = SecretFields::new(["iban", "card"]);
 
         let logged = loggable(
@@ -466,7 +481,10 @@ mod tests {
 
     #[test]
     fn a_nul_is_kept_as_the_replacement_character() {
-        let schema = json!({ "properties": { "name": {}, "fields": {} } });
+        let schema = json!({ "properties": { "name": {}, "fields": {} } })
+            .as_object()
+            .cloned()
+            .unwrap();
 
         let logged = loggable(
             &schema,

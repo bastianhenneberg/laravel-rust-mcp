@@ -13,16 +13,34 @@ use laravel::time::Timestamp;
 use laravel::view::Html;
 use std::collections::HashMap;
 
+use laravel_rust_api_tokens::{Abilities, Ability, ApiTokensServiceProvider, HasApiTokens, USER};
 use laravel_rust_mcp_access::{
-    Area, Asking, Called, Described, Effect, Expiry, Holder, HolderIds, McpAccessServiceProvider, McpAdministration,
-    McpHolder, McpRequest, NewToken, Tool, USER, Visible, issue,
+    Access, Asking, Called, Described, Effect, Holder, HolderIds, McpAccessServiceProvider, McpAdministration, McpArea,
+    McpHolder, McpRequest, NewToken, Notice, Tool, Visible, WRITE, issue, schema,
 };
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 laravel::db::migrations!(fn migrations = "tests/migrations");
 
-pub const NOTES: Area = Area::new("notes", "Notes");
-pub const ADMIN: Area = Area::new("admin", "Administration").opt_in();
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Area {
+    Notes,
+    Admin,
+}
+
+pub const NOTES: Ability = Ability::new("notes", "Notes").preselected();
+pub const ADMIN: Ability = Ability::new("admin", "Administration");
+
+impl McpArea for Area {
+    const ALL: &'static [Self] = &[Area::Notes, Area::Admin];
+
+    fn ability(self) -> Ability {
+        match self {
+            Area::Notes => NOTES,
+            Area::Admin => ADMIN,
+        }
+    }
+}
 
 #[model]
 #[derive(Authenticatable)]
@@ -40,8 +58,10 @@ pub struct User {
     pub is_active: bool,
 }
 
-impl McpHolder for User {
-    async fn mcp_holder(kind: &str, id: i64) -> laravel::Result<Option<Self>> {
+impl HasApiTokens for User {
+    type Key = i64;
+
+    async fn find_token_holder(kind: &str, id: i64) -> laravel::Result<Option<Self>> {
         if kind != USER {
             return Ok(None);
         }
@@ -55,9 +75,24 @@ impl McpHolder for User {
         Ok(user)
     }
 
-    fn mcp_holder_id(&self) -> i64 {
+    fn token_holder_id(&self) -> i64 {
         self.id
     }
+
+    /// Administration for administrators only, and changing things for everyone but Reader.
+    fn may_grant(&self, ability: &Ability) -> impl Future<Output = laravel::Result<bool>> + Send {
+        let granted = match Area::of(ability) {
+            Some(Area::Admin) => self.is_admin,
+            Some(Area::Notes) => true,
+            None => ability.name() != WRITE.name() || self.name != "Reader",
+        };
+
+        std::future::ready(Ok(granted))
+    }
+}
+
+impl McpHolder for User {
+    type Area = Area;
 
     fn holder_name(&self) -> String {
         self.name.clone()
@@ -67,12 +102,8 @@ impl McpHolder for User {
         std::future::ready(Ok(self.is_active))
     }
 
-    fn reaches(&self, area: &Area) -> impl Future<Output = laravel::Result<bool>> + Send {
-        std::future::ready(Ok(*area != ADMIN || self.is_admin))
-    }
-
-    fn translate(&self, key: &str, english: &str) -> String {
-        format!("[{key}] {english}")
+    fn translate(&self, notice: Notice) -> String {
+        format!("[{}] {}", notice.key(), notice.english())
     }
 }
 
@@ -86,16 +117,24 @@ impl User {
     }
 
     /// A token for `areas`, as the client sends it.
-    pub async fn token(&self, areas: &[&str], read_only: bool) -> laravel::Result<String> {
+    pub async fn token(&self, areas: &[Area], access: Access) -> laravel::Result<String> {
         let new = NewToken {
             name: "Laptop".to_owned(),
-            expiry: Expiry::Quarter,
-            read_only,
-            areas: areas.iter().map(|&area| area.to_owned()).collect(),
+            access,
+            areas: areas.to_vec(),
+            expires_in_days: None,
         };
 
-        Ok(issue(self, new).await?.plain)
+        Ok(issue(self, new).await?.plain_text_token.expose().to_owned())
     }
+}
+
+/// A tool's arguments when it takes none.
+pub fn no_arguments() -> Map<String, Value> {
+    Map::from_iter([
+        ("type".to_owned(), json!("object")),
+        ("properties".to_owned(), json!({})),
+    ])
 }
 
 #[model]
@@ -108,11 +147,21 @@ pub struct Note {
 }
 
 #[laravel::input]
+#[derive(schemars::JsonSchema)]
 pub struct NewNote {
     #[validate(required, max_length(20))]
     body: String,
     #[serde(default, rename = "New_Password")]
     new_password: Option<String>,
+    #[serde(default)]
+    color: Option<Color>,
+}
+
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize, Enum, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Color {
+    Yellow,
+    Blue,
 }
 
 pub struct ListNotes;
@@ -123,7 +172,7 @@ impl Tool<User> for ListNotes {
     }
 
     fn area(&self) -> Area {
-        NOTES
+        Area::Notes
     }
 
     fn effect(&self) -> Effect {
@@ -131,11 +180,11 @@ impl Tool<User> for ListNotes {
     }
 
     fn description(&self, user: &User) -> String {
-        user.translate("notes.list", "Your notes.")
+        format!("Your notes, {}.", user.name)
     }
 
-    fn input_schema(&self) -> Value {
-        json!({ "type": "object", "properties": {} })
+    fn input_schema(&self) -> Map<String, Value> {
+        no_arguments()
     }
 
     fn call<'a>(&'a self, user: &'a User, _: Value, _: &'a McpRequest) -> Called<'a> {
@@ -148,7 +197,7 @@ impl Tool<User> for ListNotes {
 }
 
 /// Adds a note, or fails as its body asks: `hidden` as a record that isn't there, `forbidden` as a policy that
-/// refuses, `boom` as a bug.
+/// refuses, `busy` as a limit of one a minute, `crowded` as a `429` that doesn't say how long to wait, `boom` as a bug.
 pub struct AddNote;
 
 impl Tool<User> for AddNote {
@@ -157,7 +206,7 @@ impl Tool<User> for AddNote {
     }
 
     fn area(&self) -> Area {
-        NOTES
+        Area::Notes
     }
 
     fn effect(&self) -> Effect {
@@ -168,18 +217,14 @@ impl Tool<User> for AddNote {
         "Adds a note.".to_owned()
     }
 
-    fn input_schema(&self) -> Value {
-        json!({
-            "type": "object",
-            "properties": { "body": { "type": "string" }, "New_Password": { "type": "string" } },
-            "required": ["body"],
-        })
+    fn input_schema(&self) -> Map<String, Value> {
+        schema::<NewNote>()
     }
 
     fn call<'a>(&'a self, user: &'a User, arguments: Value, _: &'a McpRequest) -> Called<'a> {
         Box::pin(async move {
             let new: NewNote = laravel_rust_mcp_access::arguments(arguments).await?;
-            let _ = new.new_password;
+            let _ = (new.new_password, new.color);
             let note = create!(Note {
                 user_id: user.id,
                 body: new.body
@@ -188,6 +233,12 @@ impl Tool<User> for AddNote {
             match note.body.as_str() {
                 "hidden" => return Err(laravel::abort(404)),
                 "forbidden" => return Err(laravel::abort(403)),
+                "busy" => {
+                    for _ in 0..2 {
+                        laravel::rate_limit::attempt("notes", laravel::rate_limit::Limit::per_minute(1)).await??;
+                    }
+                }
+                "crowded" => return Err(laravel::abort(429)),
                 "boom" => return Err(std::io::Error::other("boom").into()),
                 _ => {}
             }
@@ -205,7 +256,7 @@ impl Tool<User> for CountUsers {
     }
 
     fn area(&self) -> Area {
-        ADMIN
+        Area::Admin
     }
 
     fn effect(&self) -> Effect {
@@ -216,8 +267,8 @@ impl Tool<User> for CountUsers {
         "Counts the users.".to_owned()
     }
 
-    fn input_schema(&self) -> Value {
-        json!({ "type": "object", "properties": {} })
+    fn input_schema(&self) -> Map<String, Value> {
+        no_arguments()
     }
 
     fn call<'a>(&'a self, _: &'a User, _: Value, _: &'a McpRequest) -> Called<'a> {
@@ -234,7 +285,7 @@ impl Tool<User> for ShowRequest {
     }
 
     fn area(&self) -> Area {
-        ADMIN
+        Area::Admin
     }
 
     fn effect(&self) -> Effect {
@@ -245,8 +296,8 @@ impl Tool<User> for ShowRequest {
         "Shows the request.".to_owned()
     }
 
-    fn input_schema(&self) -> Value {
-        json!({ "type": "object", "properties": {} })
+    fn input_schema(&self) -> Map<String, Value> {
+        no_arguments()
     }
 
     fn call<'a>(&'a self, _: &'a User, _: Value, request: &'a McpRequest) -> Called<'a> {
@@ -280,7 +331,7 @@ impl McpAdministration for Overseers {
             let root = User::query().filter(User::name.eq("Root")).select_column(User::id);
             Visible::Except(vec![HolderIds::new(USER, root)])
         } else {
-            Visible::Only(vec![Holder::of(admin)])
+            Visible::Only(vec![Holder::new(USER, admin.id)])
         };
 
         std::future::ready(Ok(visible))
@@ -308,7 +359,7 @@ impl McpAdministration for Overseers {
                     href: admin.is_admin.then(|| format!("/users/{}", user.id)),
                     may_revoke: user.id == admin.id || !user.is_admin,
                 };
-                (Holder::of(&user), described)
+                (Holder::new(USER, user.id), described)
             })
             .collect())
     }
@@ -341,9 +392,26 @@ pub fn configure() -> ApplicationBuilder {
     configure_with(|provider| provider.administered_by(Overseers))
 }
 
+/// The API tokens as the tests' application has them: the areas and writing as abilities, and a small limit, so that a
+/// test reaches it in a few tokens.
+pub fn api_tokens() -> ApiTokensServiceProvider {
+    ApiTokensServiceProvider::new::<User>()
+        .prefix("cm")
+        .abilities(Abilities::new(laravel_rust_mcp_access::abilities::<Area>()))
+        .max_tokens_per_holder(3)
+}
+
 /// The test application, with the provider as `answer` leaves it: such as without any answers for the token pages.
 pub fn configure_with(
     answer: fn(McpAccessServiceProvider<User>) -> McpAccessServiceProvider<User>,
+) -> ApplicationBuilder {
+    configure_tokens(answer, api_tokens())
+}
+
+/// The test application with the API tokens as `tokens` has them: such as with fewer lookups at once.
+pub fn configure_tokens(
+    answer: fn(McpAccessServiceProvider<User>) -> McpAccessServiceProvider<User>,
+    tokens: ApiTokensServiceProvider,
 ) -> ApplicationBuilder {
     Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
@@ -351,17 +419,15 @@ pub fn configure_with(
         .with_auth(|auth, _| {
             auth.session::<model::Users<User>>();
         })
-        .with_providers(|providers| {
+        .with_providers(move |providers| {
             let tools: [Arc<dyn Tool<User>>; 4] = [
                 Arc::new(ListNotes),
                 Arc::new(AddNote),
                 Arc::new(CountUsers),
                 Arc::new(ShowRequest),
             ];
-            // A small limit, so that a test reaches it in a few tokens...
-            providers.add(answer(
-                McpAccessServiceProvider::new([NOTES, ADMIN], tools).max_tokens_per_holder(3),
-            ));
+            providers.add(tokens);
+            providers.add(answer(McpAccessServiceProvider::new(tools)));
         })
         .with_routing(|routing, _| {
             routing.api(laravel_rust_mcp_access::routes::<User>).api_prefix("");

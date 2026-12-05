@@ -1,4 +1,4 @@
-//! `GET /mcp/tokens`, everyone's tokens as the person asking may see them; `DELETE /mcp/tokens/{mcp_token}` and
+//! `GET /mcp/tokens`, everyone's tokens as the person asking may see them; `DELETE /mcp/tokens/{api_token}` and
 //! `DELETE /mcp/holders/{kind}/{id}/tokens`, revoking one token or every token of a holder.
 //!
 //! The list keeps its state in the URL, read with [`TokenFilter`], so a stale bookmark such as `?sort=bogus` falls
@@ -14,8 +14,12 @@ use laravel::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use super::listing::{Direction, Pages};
+use laravel_rust_api_tokens::ApiToken;
+
 use super::{Administration, Asking, Described, Holder, Revoked, Visible};
-use crate::{Areas, CONNECTED_WITHIN_MINUTES, ListedToken, McpToken, revoke_all_of};
+use crate::area::Areas;
+use crate::token::TokenClient;
+use crate::{CONNECTED_WITHIN_MINUTES, ListedToken};
 
 const PER_PAGE: u64 = 25;
 
@@ -33,7 +37,7 @@ pub enum TokenStatus {
 
 impl TokenStatus {
     /// Every status, in the order a filter offers them.
-    pub const ALL: [TokenStatus; 3] = [TokenStatus::Connected, TokenStatus::Idle, TokenStatus::Expired];
+    pub const ALL: &'static [TokenStatus] = &[TokenStatus::Connected, TokenStatus::Idle, TokenStatus::Expired];
 }
 
 /// What the list of tokens sorts by, as `sort` in the URL.
@@ -93,26 +97,26 @@ impl TokenFilter {
 /// # Errors
 ///
 /// When the database fails.
-pub async fn list(visible: Visible, filter: &TokenFilter) -> laravel::Result<Paginator<McpToken>> {
+pub async fn list(visible: Visible, filter: &TokenFilter) -> laravel::Result<Paginator<ApiToken>> {
     within(visible.condition(), filter).await
 }
 
 /// The tokens `visible` keeps, filtered and sorted as asked; never used ones stay at the end when sorted by use.
-async fn within(visible: Condition, filter: &TokenFilter) -> laravel::Result<Paginator<McpToken>> {
+async fn within(visible: Condition, filter: &TokenFilter) -> laravel::Result<Paginator<ApiToken>> {
     let now = laravel::now().timestamp();
     let recently = laravel::now().minus(CONNECTED_WITHIN_MINUTES.minutes()).timestamp();
-    let working = McpToken::expires_at.is_null() | McpToken::expires_at.gt(now);
+    let working = ApiToken::expires_at.gt(now);
 
-    let mut query = McpToken::query().filter(visible);
+    let mut query = ApiToken::query().filter(visible);
     if let Some(holder) = filter.holder() {
-        query = query.filter(McpToken::holder_type.eq(holder.kind) & McpToken::holder_id.eq(holder.id));
+        query = query.filter(ApiToken::holder_type.eq(holder.kind) & ApiToken::holder_id.eq(holder.id));
     }
     query = match filter.status {
-        Some(TokenStatus::Connected) => query.filter(working & McpToken::last_used_at.ge(recently)),
+        Some(TokenStatus::Connected) => query.filter(working & ApiToken::last_used_at.ge(recently)),
         Some(TokenStatus::Idle) => {
-            query.filter(working & (McpToken::last_used_at.is_null() | McpToken::last_used_at.lt(recently)))
+            query.filter(working & (ApiToken::last_used_at.is_null() | ApiToken::last_used_at.lt(recently)))
         }
-        Some(TokenStatus::Expired) => query.filter(McpToken::expires_at.le(now)),
+        Some(TokenStatus::Expired) => query.filter(ApiToken::expires_at.le(now)),
         None => query,
     };
 
@@ -120,13 +124,13 @@ async fn within(visible: Condition, filter: &TokenFilter) -> laravel::Result<Pag
     query = match sort {
         TokenSort::LastUsed => query
             .order_by(db::raw!("last_used_at is null"))
-            .order_by(direction.order(McpToken::last_used_at)),
-        TokenSort::Name => query.order_by(direction.order(McpToken::name)),
-        TokenSort::Created => query.order_by(direction.order(McpToken::created_at)),
+            .order_by(direction.order(ApiToken::last_used_at)),
+        TokenSort::Name => query.order_by(direction.order(ApiToken::name)),
+        TokenSort::Created => query.order_by(direction.order(ApiToken::created_at)),
     };
 
     query
-        .order_by(direction.order(McpToken::id))
+        .order_by(direction.order(ApiToken::id))
         .paginate(PER_PAGE)
         .page(filter.page)
         .await
@@ -167,7 +171,7 @@ struct Listed {
     query: Asked,
     /// Everyone the person asking may see who holds a token, and the one filtered by.
     holders: Vec<Choice<Holder>>,
-    statuses: [TokenStatus; 3],
+    statuses: &'static [TokenStatus],
     /// Where to revoke every token of the holder filtered by, if the person asking may.
     revoke_all: Option<String>,
     holder_name: Option<String>,
@@ -184,7 +188,7 @@ pub async fn index(Query(filter): Query<TokenFilter>, request: Request) -> larav
     let visible = administration.0.visible(&request).await?.condition();
     let (pages, found) = Pages::of(within(visible.clone(), &filter).await?)?;
 
-    let with_tokens: BTreeSet<Holder> = db::table("mcp_tokens")
+    let with_tokens: BTreeSet<Holder> = db::table("api_tokens")
         .select(["holder_type", "holder_id"])
         .distinct()
         .filter(visible)
@@ -208,13 +212,20 @@ pub async fn index(Query(filter): Query<TokenFilter>, request: Request) -> larav
         .await?;
 
     let areas = laravel::resolve::<Areas>().await?;
+    let mut clients: HashMap<i64, TokenClient> = TokenClient::of(&found)
+        .await?
+        .into_iter()
+        .map(|client| (client.token_id, client))
+        .collect();
     let mut tokens = Vec::new();
     for token in found {
         let holder = Holder::new(&token.holder_type, token.holder_id);
         let Some(owner) = described.get(&holder) else {
             continue;
         };
-        let listed = ListedToken::new(token.clone(), &areas, route!(destroy, &token)?).held_by(
+        let revoke = route!(destroy, &token)?;
+        let client = clients.remove(&token.id);
+        let listed = ListedToken::listed(token, client, &areas, revoke).held_by(
             owner.name.clone(),
             owner.href.clone(),
             administration.0.kind_label(&holder.kind),
@@ -305,13 +316,13 @@ async fn revocable(administration: &Administration, request: &Request, holder: H
     Ok(holder)
 }
 
-/// `DELETE /mcp/tokens/{mcp_token}`: the token stops working at once.
+/// `DELETE /mcp/tokens/{api_token}`: the token stops working at once.
 ///
 /// # Errors
 ///
 /// `404` for a token whose holder the person asking may not learn of, `403` for one whose tokens they may not
 /// revoke.
-pub async fn destroy(token: McpToken, request: Request) -> laravel::Result<Response> {
+pub async fn destroy(token: ApiToken, request: Request) -> laravel::Result<Response> {
     let administration = laravel::resolve::<Administration>().await?;
     let holder = revocable(
         &administration,
@@ -320,10 +331,11 @@ pub async fn destroy(token: McpToken, request: Request) -> laravel::Result<Respo
     )
     .await?;
 
-    token.clone().delete().await?;
+    let name = token.name.clone();
+    token.revoke().await?;
     administration
         .0
-        .revoked(&request, &holder, Revoked::Token(token.name))
+        .revoked(&request, &holder, Revoked::Token(name))
         .await?;
 
     #[cfg(feature = "ui")]
@@ -343,7 +355,10 @@ pub async fn revoke_all(Params((kind, id)): Params<(String, i64)>, request: Requ
     let administration = laravel::resolve::<Administration>().await?;
     let holder = revocable(&administration, &request, Holder::new(kind, id)).await?;
 
-    let count = revoke_all_of(&holder.kind, &[holder.id]).await?;
+    let count = ApiToken::query()
+        .filter(ApiToken::holder_type.eq(holder.kind.clone()) & ApiToken::holder_id.eq(holder.id))
+        .delete()
+        .await?;
     administration.0.revoked(&request, &holder, Revoked::All(count)).await?;
 
     #[cfg(feature = "ui")]
@@ -357,11 +372,14 @@ pub async fn revoke_all(Params((kind, id)): Params<(String, i64)>, request: Requ
 /// Back where the revoking began, with a toast saying what happened.
 #[cfg(feature = "ui")]
 fn back_with_toast(message: &'static str, count: Option<u64>) -> laravel::Result<Response> {
-    let mut toast = serde_json::json!({ "type": "success", "message": message });
-    if let Some(count) = count {
-        toast["replace"] = serde_json::json!({ "count": count });
-    }
-    inertia::flash("toast", toast)?;
+    inertia::flash(
+        "toast",
+        crate::ui::Toast {
+            r#type: "success",
+            message,
+            replace: count.map(|count| crate::ui::Count { count }),
+        },
+    )?;
 
     Ok(Redirect::back().into_response())
 }
@@ -369,6 +387,7 @@ fn back_with_toast(message: &'static str, count: Option<u64>) -> laravel::Result
 #[cfg(test)]
 mod tests {
     use super::Holder;
+    use crate::InvalidHolder;
 
     #[test]
     fn a_holder_reads_and_writes_as_kind_and_id() {
@@ -376,7 +395,7 @@ mod tests {
 
         assert_eq!(holder, Holder::new("service_account", 5));
         assert_eq!(holder.to_string(), "service_account:5");
-        assert_eq!("user".parse::<Holder>(), Err(()));
-        assert_eq!("user:five".parse::<Holder>(), Err(()));
+        assert_eq!("user".parse::<Holder>(), Err(InvalidHolder));
+        assert_eq!("user:five".parse::<Holder>(), Err(InvalidHolder));
     }
 }

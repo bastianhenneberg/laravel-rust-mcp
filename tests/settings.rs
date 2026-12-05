@@ -2,10 +2,10 @@
 
 mod common;
 
-use common::User;
+use common::{Area, User};
 use laravel::model::update;
 use laravel::testing::prelude::*;
-use laravel_rust_mcp_access::{AreaState, McpSettings, menu};
+use laravel_rust_mcp_access::{Access, AreaState, McpSettings, menu};
 
 async fn admin() -> laravel::Result<User> {
     let mut ada = User::named("Ada").await?;
@@ -34,7 +34,7 @@ async fn only_the_guard_the_application_chose_lets_anyone_in(app: Application) -
         .await
         .assert_forbidden();
 
-    assert!(McpSettings::current().await?.enabled);
+    assert!(McpSettings::current().await?.is_enabled());
 
     Ok(())
 }
@@ -76,11 +76,8 @@ async fn switching_stores_only_what_differs_from_on_for_areas_that_exist(app: Ap
         .assert_json_path("areas.0.state", "read_only");
 
     let stored = McpSettings::current().await?;
-    assert!(!stored.enabled);
-    assert_eq!(
-        stored.areas.into_iter().collect::<Vec<_>>(),
-        [("notes".to_owned(), AreaState::ReadOnly)]
-    );
+    assert!(!stored.is_enabled());
+    assert_eq!(serde_json::to_value(&stored)?["areas"], json!({ "notes": "read_only" }));
 
     Ok(())
 }
@@ -96,7 +93,9 @@ async fn a_state_no_area_can_have_is_refused(app: Application) -> laravel::Resul
         .await
         .assert_unprocessable();
 
-    assert_eq!(McpSettings::current().await?, McpSettings::default());
+    let settings = McpSettings::current().await?;
+    assert!(settings.is_enabled());
+    assert_eq!(settings.state(Area::Notes), AreaState::On);
 
     Ok(())
 }
@@ -219,7 +218,7 @@ async fn listed_tools(app: &Application, token: &str) -> Vec<String> {
 #[laravel::test(app = stored_in_the_database)]
 async fn switches_an_earlier_version_stored_close_once_they_cant_be_read(app: Application) -> laravel::Result<()> {
     let ada = admin().await?;
-    let token = ada.token(&["notes", "admin"], false).await?;
+    let token = ada.token(&[Area::Notes, Area::Admin], Access::ReadWrite).await?;
     let settings = || {
         app.get("/admin/mcp/settings")
             .header("accept", "application/json")
@@ -293,8 +292,30 @@ async fn reading_every_feature_closes_switches_that_cant_be_read_rather_than_fai
 
     assert_eq!(laravel::feature::all().await?["mcp-access_areas"], "unreadable");
     let settings = McpSettings::current().await?;
-    assert_eq!(settings.areas.get("notes"), Some(&AreaState::Off));
-    assert_eq!(settings.areas.get("admin"), Some(&AreaState::Off));
+    assert_eq!(settings.state(Area::Notes), AreaState::Off);
+    assert_eq!(settings.state(Area::Admin), AreaState::Off);
+
+    Ok(())
+}
+
+#[laravel::test(app = stored_in_the_database)]
+async fn reading_every_feature_first_on_a_fresh_installation_notes_no_states_as_stored(
+    _app: Application,
+) -> laravel::Result<()> {
+    let all = laravel::feature::all().await?;
+
+    // Noted as stored, states that go missing later would close every area, though nobody ever switched one...
+    assert_ne!(all["mcp-access_areas_stored"], true);
+    let noted: Option<String> = laravel::db::table("features")
+        .filter(laravel::db::col("name").eq("mcp-access_areas_stored"))
+        .value("value")
+        .await?;
+    assert_ne!(noted.as_deref(), Some("true"));
+    laravel::db::table("features")
+        .filter(laravel::db::col("name").eq("mcp-access_areas"))
+        .delete()
+        .await?;
+    assert_eq!(McpSettings::current().await?.state(Area::Notes), AreaState::On);
 
     Ok(())
 }

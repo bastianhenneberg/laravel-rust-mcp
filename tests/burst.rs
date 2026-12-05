@@ -5,9 +5,10 @@ mod common;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use common::{Overseers, User};
+use common::{Area, Overseers, User};
 use laravel::task;
 use laravel::testing::prelude::*;
+use laravel_rust_mcp_access::Access;
 
 async fn ping(app: &Application, plain: &str) -> u16 {
     let meta = json!({
@@ -25,12 +26,18 @@ async fn ping(app: &Application, plain: &str) -> u16 {
         .as_u16()
 }
 
+/// A wrong token for the id `id`, the `n`th, shaped as tokens before 0.2 were: the application that still takes them
+/// looks every one of them up.
+fn guess(id: &str, n: usize) -> String {
+    format!("cm_{id}_{n:0>40}")
+}
+
 /// Counts the lookups of tokens from here on.
 fn count_lookups() -> Arc<AtomicUsize> {
     let lookups = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&lookups);
     laravel::db::listen(move |query| {
-        if query.sql.starts_with("select") && query.sql.contains(r#"from "mcp_tokens""#) {
+        if query.sql.starts_with("select") && query.sql.contains(r#"from "api_tokens""#) {
             counter.fetch_add(1, Ordering::SeqCst);
         }
     });
@@ -44,16 +51,25 @@ fn count_lookups() -> Arc<AtomicUsize> {
 const LOOKUPS_AT_ONCE: u32 = 40;
 
 fn few_lookups_at_once() -> Application {
-    common::configure_with(|provider| provider.administered_by(Overseers).max_lookups_at_once(LOOKUPS_AT_ONCE)).create()
+    common::configure_tokens(
+        |provider| provider.administered_by(Overseers),
+        common::api_tokens()
+            .accept_tokens_without_checksum()
+            .max_lookups_at_once(LOOKUPS_AT_ONCE),
+    )
+    .create()
 }
 
 #[laravel::test(app = few_lookups_at_once)]
 async fn guesses_sent_at_once_are_looked_up_only_as_many_at_once_as_allowed(app: Application) -> laravel::Result<()> {
     app.freeze_time();
-    let token = User::named("Ada").await?.token(&["notes"], false).await?;
+    let token = User::named("Ada")
+        .await?
+        .token(&[Area::Notes], Access::ReadWrite)
+        .await?;
     let id = token.split('_').nth(1).unwrap().to_owned();
     let lookups = count_lookups();
-    let guesses = |count: usize| (0..count).map(|n| format!("cm_{id}_wrong{n}")).collect::<Vec<_>>();
+    let guesses = |count: usize| (0..count).map(|n| guess(&id, n)).collect::<Vec<_>>();
 
     // A guess keeps its place among the lookups, so no more than allowed are looked up, and those over it get 429...
     let statuses = task::map(guesses(80), 80, async |plain: String| {
@@ -81,11 +97,19 @@ async fn guesses_sent_at_once_are_looked_up_only_as_many_at_once_as_allowed(app:
     Ok(())
 }
 
-#[laravel::test(app = common::create)]
+fn without_checksums() -> Application {
+    common::configure_tokens(
+        |provider| provider.administered_by(Overseers),
+        common::api_tokens().accept_tokens_without_checksum(),
+    )
+    .create()
+}
+
+#[laravel::test(app = without_checksums)]
 async fn guesses_trickling_in_a_few_at_a_time_stay_within_the_limit_over_time(app: Application) -> laravel::Result<()> {
     app.freeze_time();
     let lookups = count_lookups();
-    let guesses = (0..5).map(|n| format!("cm_1_wrong{n}")).collect::<Vec<_>>();
+    let guesses = (0..5).map(|n| guess("1", n)).collect::<Vec<_>>();
 
     // Five at once every two seconds for two minutes: the limit gives one attempt back every two seconds, so what
     // slips in together must be made up for by waiting, or 300 would be looked up...
@@ -108,7 +132,7 @@ async fn working_tokens_sent_at_once_from_one_address_all_get_in(app: Applicatio
     for n in 0..9 {
         let user = User::named(&format!("User {n}")).await?;
         for _ in 0..3 {
-            tokens.push(user.token(&["notes"], false).await?);
+            tokens.push(user.token(&[Area::Notes], Access::ReadWrite).await?);
         }
     }
     let sent: Vec<String> = (0..100).map(|n| tokens[n % tokens.len()].clone()).collect();
@@ -128,7 +152,7 @@ async fn more_working_tokens_at_once_than_allowed_wait_rather_than_fail(app: App
     for n in 0..27 {
         let user = User::named(&format!("User {n}")).await?;
         for _ in 0..3 {
-            tokens.push(user.token(&["notes"], false).await?);
+            tokens.push(user.token(&[Area::Notes], Access::ReadWrite).await?);
         }
     }
 
@@ -147,14 +171,24 @@ async fn more_working_tokens_at_once_than_allowed_wait_rather_than_fail(app: App
 }
 
 fn one_lookup_at_once() -> Application {
-    common::configure_with(|provider| provider.administered_by(Overseers).max_lookups_at_once(1)).create()
+    common::configure_tokens(
+        |provider| provider.administered_by(Overseers),
+        common::api_tokens().max_lookups_at_once(1),
+    )
+    .create()
 }
 
 #[laravel::test(app = one_lookup_at_once)]
 async fn a_client_that_goes_away_during_its_lookup_leaves_its_place_free(app: Application) -> laravel::Result<()> {
     app.freeze_time();
-    let slow = User::named("Slow").await?.token(&["notes"], false).await?;
-    let ada = User::named("Ada").await?.token(&["notes"], false).await?;
+    let slow = User::named("Slow")
+        .await?
+        .token(&[Area::Notes], Access::ReadWrite)
+        .await?;
+    let ada = User::named("Ada")
+        .await?
+        .token(&[Area::Notes], Access::ReadWrite)
+        .await?;
 
     let gone = task::timeout(100.milliseconds(), ping(&app, &slow)).await.unwrap_err();
     assert!(gone.is::<task::TimedOut>());

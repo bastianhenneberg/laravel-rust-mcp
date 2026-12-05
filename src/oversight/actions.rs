@@ -1,6 +1,6 @@
 //! `GET /mcp/actions`, the log of everyone the person asking may see, filtered as [`ActionFilter`] reads the URL.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use laravel::db::{self, Condition, col};
 #[cfg(feature = "ui")]
@@ -15,8 +15,8 @@ use serde_json::Value;
 use super::listing::{self, Direction, Pages};
 use super::tokens::Choice;
 use super::{Administration, Asking, Holder, Visible, WritingTools};
-use crate::audit::{MADE_BY, MadeBy};
-use crate::{McpAction, Outcome, Source};
+use crate::{McpAction, Origin, Outcome};
+use laravel_rust_api_tokens::ApiToken;
 
 const PER_PAGE: u64 = 50;
 
@@ -139,45 +139,38 @@ impl ListedAction {
     /// `action` as its own holder sees it, such as on their profile.
     #[must_use]
     pub fn own(action: McpAction) -> Self {
-        let mut arguments = action.arguments.0.clone();
-        let by = take_by(&action, &mut arguments).map(|(_, name)| name);
-
-        Self::with(action, arguments, None, None, by)
+        Self::with(action, None, None, &HashMap::new())
     }
 
+    /// `action`, with where to see its holder and what kind it is, and who made it in the browser by the names the
+    /// person asking may read; a holder not among `by` by the name stored with the entry.
     fn with(
         action: McpAction,
-        arguments: Value,
         holder_href: Option<String>,
         holder_kind: Option<String>,
-        by: Option<String>,
+        by: &HashMap<Holder, String>,
     ) -> Self {
+        let (via_browser, by, token) = match action.origin() {
+            Origin::Token { name, .. } => (false, None, name),
+            Origin::Browser { by: holder, name } => {
+                (true, Some(by.get(&holder).cloned().unwrap_or(name)), String::new())
+            }
+        };
+
         Self {
             id: action.id,
             created_at: action.created_at,
             holder: action.holder_name,
             holder_href,
             holder_kind,
-            via_browser: action.source == Source::Web,
+            via_browser,
             by,
-            token: action.token_name,
+            token,
             tool: action.tool,
-            arguments,
+            arguments: action.arguments.0,
             outcome: action.outcome,
         }
     }
-}
-
-/// Who made a change in the browser, taken out of the `arguments` of `action`, where the log keeps them. Only an entry
-/// made in the browser names them there: in one from a token, the client chose every argument.
-fn take_by(action: &McpAction, arguments: &mut Value) -> Option<(Holder, String)> {
-    if action.source != Source::Web {
-        return None;
-    }
-    let by = arguments.as_object_mut()?.remove(MADE_BY)?;
-    let by = serde_json::from_value::<MadeBy>(by).ok()?;
-
-    Some((Holder::new(by.kind, by.id), by.name))
 }
 
 #[derive(Serialize)]
@@ -203,7 +196,7 @@ struct Listed {
     /// The tokens the holder filtered by still has.
     tokens: Vec<Choice<i64>>,
     tools: Vec<&'static str>,
-    outcomes: [Outcome; 4],
+    outcomes: &'static [Outcome],
     token_list: String,
 }
 
@@ -231,25 +224,36 @@ pub async fn index(Query(filter): Query<ActionFilter>, request: Request) -> lara
             Asking::Names,
         )
         .await?;
-    let mut actions = Vec::new();
-    for action in found {
-        let holder = Holder::new(&action.holder_type, action.holder_id);
-        let mut arguments = action.arguments.0.clone();
-        let by = match take_by(&action, &mut arguments) {
-            Some((by, name)) => Some(administration.0.made_by(&request, &by, &name).await?),
-            None => None,
-        };
-        let href = present.get(&holder).and_then(|owner| owner.href.clone());
-        let kind = administration.0.kind_label(&holder.kind);
-        actions.push(ListedAction::with(action, arguments, href, kind, by));
-    }
+    let made_in_browser: Vec<Holder> = found
+        .iter()
+        .filter_map(|action| match action.origin() {
+            Origin::Browser { by, .. } => Some(by),
+            Origin::Token { .. } => None,
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let by = if made_in_browser.is_empty() {
+        HashMap::new()
+    } else {
+        administration.0.made_by(&request, made_in_browser).await?
+    };
+    let actions = found
+        .into_iter()
+        .map(|action| {
+            let holder = Holder::new(&action.holder_type, action.holder_id);
+            let href = present.get(&holder).and_then(|owner| owner.href.clone());
+            let kind = administration.0.kind_label(&holder.kind);
+            ListedAction::with(action, href, kind, &by)
+        })
+        .collect();
 
     let holders = holder_choices(&administration, visible.clone()).await?;
     let tokens = match filter.holder() {
         Some(holder) => token_choices(visible, &holder).await?,
         None => Vec::new(),
     };
-    let tools = (laravel::resolve::<WritingTools>().await?.0)().await?;
+    let tools = laravel::resolve::<WritingTools>().await?.0.clone();
     let (sort, direction) = filter.sorting();
 
     let listed = Listed {
@@ -268,7 +272,7 @@ pub async fn index(Query(filter): Query<ActionFilter>, request: Request) -> lara
         holders,
         tokens,
         tools,
-        outcomes: [Outcome::Done, Outcome::Invalid, Outcome::Denied, Outcome::Failed],
+        outcomes: Outcome::ALL,
         token_list: route!(super::tokens::index)?,
     };
 
@@ -306,14 +310,19 @@ async fn holder_choices(
 
 /// The tokens `holder` still has, by name, to narrow the log to one of them; none for a holder `visible` leaves out.
 async fn token_choices(visible: db::Condition, holder: &Holder) -> laravel::Result<Vec<Choice<i64>>> {
-    let rows: Vec<(i64, String)> = db::table("mcp_tokens")
-        .select(["id", "name"])
+    let tokens = ApiToken::query()
         .filter(visible)
-        .filter(col("holder_type").eq(holder.kind.clone()) & col("holder_id").eq(holder.id))
-        .order_by(col("name").asc())
-        .order_by(col("id").asc())
+        .filter(ApiToken::holder_type.eq(holder.kind.clone()) & ApiToken::holder_id.eq(holder.id))
+        .order_by(ApiToken::name)
+        .order_by(ApiToken::id)
         .get()
         .await?;
 
-    Ok(rows.into_iter().map(|(id, name)| Choice { id, name }).collect())
+    Ok(tokens
+        .into_iter()
+        .map(|token| Choice {
+            id: token.id,
+            name: token.name,
+        })
+        .collect())
 }
