@@ -79,15 +79,9 @@ impl HasApiTokens for User {
         self.id
     }
 
-    /// Administration for administrators only, and changing things for everyone but Reader.
+    /// Changing things for everyone but Reader; every area, which only [`McpHolder::may_reach`] limits.
     fn may_grant(&self, ability: &Ability) -> impl Future<Output = laravel::Result<bool>> + Send {
-        let granted = match Area::of(ability) {
-            Some(Area::Admin) => self.is_admin,
-            Some(Area::Notes) => true,
-            None => ability.name() != WRITE.name() || self.name != "Reader",
-        };
-
-        std::future::ready(Ok(granted))
+        std::future::ready(Ok(ability.name() != WRITE.name() || self.name != "Reader"))
     }
 }
 
@@ -100,6 +94,14 @@ impl McpHolder for User {
 
     fn may_use_mcp(&self) -> impl Future<Output = laravel::Result<bool>> + Send {
         std::future::ready(Ok(self.is_active))
+    }
+
+    /// Administration for administrators only.
+    fn may_reach(&self, area: Area) -> impl Future<Output = laravel::Result<bool>> + Send {
+        std::future::ready(Ok(match area {
+            Area::Notes => true,
+            Area::Admin => self.is_admin,
+        }))
     }
 
     fn translate(&self, notice: Notice) -> String {

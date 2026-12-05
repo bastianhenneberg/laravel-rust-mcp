@@ -13,7 +13,7 @@ providers.add(McpAccessServiceProvider::<User>::new(tools()));
 routing.api(laravel_rust_mcp_access::routes::<User>).api_prefix("");
 ```
 
-- **Ein Token ist sein Inhaber.** Es erreicht nur die Bereiche, die sein Inhaber gewählt hat und noch vergeben darf, und dort nur, was der Inhaber selbst darf. Das entscheidet deine Anwendung mit ihren eigenen Rechten.
+- **Ein Token ist sein Inhaber.** Es erreicht nur die Bereiche, die sein Inhaber gewählt hat und noch erreichen und vergeben darf, und dort nur, was der Inhaber selbst darf. Das entscheidet deine Anwendung mit ihren eigenen Rechten.
 - **API-Tokens.** Ausgestellt, gespeichert, geprüft und begrenzt von `laravel-rust-api-tokens`: gehasht, mit Prüfsumme, Ablauf und Grenzen gegen Raten. Jeder Bereich ist eine ihrer Fähigkeiten, Ändern eine weitere, `mcp:write`.
 - **Werkzeuge sind deine Seiten.** Jedes Werkzeug tut, was eine Seite deiner Anwendung tut, mit demselben Code und derselben Policy; das Schema seiner Argumente kommt aus ihrem Typ, und was nicht passt, wird Feld für Feld benannt.
 - **Alles, was sich ändert, steht im Protokoll,** in derselben Transaktion, ohne Passwörter, Schlüssel und andere Geheimnisse.
@@ -103,12 +103,13 @@ Implementiere `HasApiTokens` für den, der Tokens hält, meist dein Benutzermode
 
 ```rust,ignore
 use laravel_rust_api_tokens::{Ability, HasApiTokens};
-use laravel_rust_mcp_access::{McpArea, McpHolder};
+use laravel_rust_mcp_access::{McpHolder, WRITE};
 
 impl HasApiTokens for User {
-    // find_token_holder, token_holder_id... wie für jedes API-Token, und welche Bereiche der Benutzer einem Token geben darf:
+    // find_token_holder, token_holder_id... wie für jedes API-Token, und ob der Benutzer einem Token eine Fähigkeit geben
+    // darf, etwa das Ändern:
     fn may_grant(&self, ability: &Ability) -> impl Future<Output = laravel::Result<bool>> + Send {
-        std::future::ready(Ok(Area::of(ability) != Some(Area::Admin) || self.is_admin))
+        std::future::ready(Ok(ability.name() != WRITE.name() || !self.is_guest))
     }
 }
 
@@ -123,12 +124,22 @@ impl McpHolder for User {
     fn may_use_mcp(&self) -> impl Future<Output = laravel::Result<bool>> + Send {
         std::future::ready(Ok(self.is_active))
     }
+
+    // Jeder Bereich beim Namen, damit einer, der später dazukommt, zu bleibt, bis du entscheidest, wer ihn erreicht.
+    fn may_reach(&self, area: Area) -> impl Future<Output = laravel::Result<bool>> + Send {
+        std::future::ready(Ok(match area {
+            Area::Notes => true,
+            Area::Admin => self.is_admin,
+        }))
+    }
 }
 ```
 
-Ein Token erreicht einen Bereich, solange es dessen Fähigkeit hat und sein Inhaber sie noch vergeben darf, gefragt bei jeder Anfrage: Nimmst du ein Recht weg, nimmst du es auch den Tokens des Benutzers, sofort. Ebenso `mcp:write`: Ein Inhaber, dessen `may_grant` es ablehnt, stellt nur lesende Tokens aus, und seine Tokens hören auf zu schreiben.
+Ein Token erreicht einen Bereich, solange es dessen Fähigkeit hat und sein Inhaber den Bereich noch erreichen und die Fähigkeit noch vergeben darf, beides gefragt bei jeder Anfrage: Nimmst du ein Recht weg, nimmst du es auch den Tokens des Benutzers, sofort. `may_reach` hat keine Vorgabe: `may_grant` vergibt alles, solange du nichts anderes sagst, und eine Anwendung, die es vergäße, öffnete jeden Bereich für jeden. Ebenso `mcp:write`: Ein Inhaber, dessen `may_grant` es ablehnt, stellt nur lesende Tokens aus, und seine Tokens hören auf zu schreiben.
 
-`speaking`, `translate` und `translate_errors` sind freiwillig: Sie führen eine Anfrage in der Sprache des Benutzers aus und übersetzen, was das Paket einem Client sagt (`Notice`, mit Schlüsseln wie `mcp-access.not_found`), und die Meldungen der Validierung. `mcp-access.try_again_in` enthält `:seconds`, das das Paket nach dem Übersetzen einsetzt.
+Jedes API-Token der Anwendung zählt, wofür es auch ausgestellt wurde: Eines mit der Fähigkeit eines Bereichs oder mit `*` erreicht den Bereich, soweit sein Inhaber darf, und eines ohne erreicht nichts. Eine Fähigkeit erkennt man allein an ihrem Namen; vergibt die Anwendung später eine eigene Fähigkeit unter dem Namen eines gestrichenen Bereichs, lebt sie in den Tokens wieder auf, die ihn noch tragen.
+
+`speaking`, `translate` und `translate_errors` sind freiwillig: Sie führen eine Anfrage in der Sprache des Benutzers aus und übersetzen, was das Paket einem Client sagt (`Notice`, mit Schlüsseln wie `mcp-access.not_found`), und die Meldungen der Validierung. Die Übersetzungen kennen keine Mehrzahl, deshalb ist die Wartezeit zwei Sätze: `mcp-access.try_again_in_a_second` für eine Sekunde und `mcp-access.try_again_in` mit `:seconds` für mehr, das das Paket nach dem Übersetzen einsetzt.
 
 Protokolleinträge halten Art und Schlüssel des Inhabers statt eines Fremdschlüssels, damit das Protokoll lesbar bleibt, wenn ein Konto weg ist. Widerrufe die Tokens eines Kontos mit ihm, wie die README der API-Tokens sagt.
 
@@ -247,7 +258,7 @@ Die Wirkung sagt, was ein Aufruf tut: `Effect::Reads`, `Creates` (bei jedem Aufr
 
 Ein Werkzeug, das mehr tut als lesen, läuft in einer Transaktion zusammen mit seinem Eintrag in `mcp_actions` (`McpAction`), und ein Aufruf, der scheitert, wird nach dem Rollback protokolliert. Der Eintrag behält nur die Argumente, die das Schema des Werkzeugs deklariert, ohne Geheimnisse, nach Rails' `filter_parameters` und dem OWASP Logging Cheat Sheet. Ein Feld ist geheim, gleich in welcher Schreibung, wenn sein Name `passw`, `passphrase`, `secret`, `token`, `crypt`, `credential`, `authorization`, `bearer`, `cookie` oder `certificate` enthält; wenn eines seiner Wörter `pwd`, `apikey`, `otp`, `totp`, `pin`, `jwt`, `salt`, `ssn`, `cvv`, `cvc`, `sid`, `dsn` oder `mnemonic` ist; wenn es auf das Wort `key` oder `code` endet (`api_key`, `privateKey`, `recovery_codes`), aber nicht nach einem Wort wie `primary`, `sort`, `zip` oder `status`; oder wenn es eine Sitzung nennt (`session`, `session_id`, aber nicht `session_count`). Seine Texte und Zahlen werden zu `[removed]`, auch verschachtelte, während `true`, `false` und `null` bleiben, damit ein Schalter wie `password_reset` noch zu sehen ist. Lange Texte werden gekürzt, alles über 4 KB durch seine Größe ersetzt. Rufe `prune(before)` aus einer geplanten Aufgabe auf, um die Einträge vor `before` zu löschen; einer von genau dann bleibt.
 
-Eine Änderung, die ein Mensch im Browser an einem Inhaber vornimmt, der nur über Tokens arbeitet, gehört ins selbe Protokoll, damit es die ganze Geschichte dieses Inhabers erzählt: `record_from_browser(&me, &holder, "service_accounts_update", arguments)` schreibt einen Eintrag, den `me` gemacht hat. Woher ein Eintrag kommt, sagt sein `origin()`: `Origin::Token` mit ID und Namen des Tokens oder `Origin::Browser` mit dem, der ihn gemacht hat. Beides steht in eigenen Spalten, und die Tabelle lehnt einen Eintrag mit beidem oder keinem ab, sodass kein Argument eines Werkzeugs sich für eines davon ausgeben kann.
+Eine Änderung, die ein Mensch im Browser an einem Inhaber vornimmt, der nur über Tokens arbeitet, gehört ins selbe Protokoll, damit es die ganze Geschichte dieses Inhabers erzählt: `record_from_browser(&me, &holder, "service_accounts_update", arguments)` schreibt einen Eintrag, den `me` gemacht hat. Woher ein Eintrag kommt, sagt sein `origin()`: `Origin::Token` mit ID und Namen des Tokens oder `Origin::Browser` mit dem, der ihn gemacht hat; `Origin::Unrecorded` ist eine Änderung im Browser, die 0.1 ohne ihren Urheber protokolliert hat. Beides steht in eigenen Spalten, und die Tabelle lehnt einen Eintrag mit beidem oder nur einem Teil von einem ab, sodass kein Argument eines Werkzeugs sich für eines davon ausgeben kann.
 
 ## Tokens verwalten
 
@@ -283,7 +294,7 @@ In URLs und Filtern steht ein Inhaber als `<art>:<id>`, etwa `user:5`; alles and
 
 ## Tokens
 
-`issue(&user, NewToken { name, access, areas, expires_in_days })` stellt ein API-Token für MCP-Clients aus und gibt es einmal im Klartext zurück. Stelle vorher fest, dass der Fragende der Benutzer ist, etwa mit seinem Passwort. `access` ist `Access::Read` oder `Access::ReadWrite`, `areas` sind die Bereiche, die es erreicht, und ohne `expires_in_days` gilt es so lange, wie die API-Tokens ein Token gelten lassen. Seine Fehler sind `AREAS_REQUIRED` und `AREA_CLOSED` unter `areas` (ein Bereich, den der Inhaber nicht vergeben darf, oder ein ausgeschalteter), `WRITE_CLOSED` unter `access` und die der API-Tokens, etwa für den Namen oder zu viele Tokens. `MESSAGES` führt die Fehler des Pakets mit einem Namen auf, etwa `mcp_access_area_closed`; übersetze über diese Namen, denn der englische Text darf sich in einem Patch ändern. `offered_to(&user)` listet die Bereiche, die ein Benutzer einem neuen Token geben darf, `reaches`, `access_of` und `is_connected` sagen etwas über ein `ApiToken`, und `ListedToken` ist ein Token, wie eine Seite es zeigt, mit der URL, die es widerruft. `McpRequest` lässt das Geheimnis des Tokens und die Header seiner Anfrage aus seiner Debug-Ausgabe weg.
+`issue(&user, NewToken { name, access, areas, expires_in_days })` stellt ein API-Token für MCP-Clients aus und gibt es einmal im Klartext zurück. Stelle vorher fest, dass der Fragende der Benutzer ist, etwa mit seinem Passwort. `access` ist `Access::Read` oder `Access::ReadWrite`, `areas` sind die Bereiche, die es erreicht, und ohne `expires_in_days` gilt es so lange, wie die API-Tokens ein Token gelten lassen. Seine Fehler sind `AREAS_REQUIRED` und `AREA_CLOSED` unter `areas` (ein Bereich, den der Inhaber nicht erreichen oder vergeben darf, oder ein ausgeschalteter), `WRITE_CLOSED` unter `access` und die der API-Tokens, etwa für den Namen oder zu viele Tokens. `MESSAGES` führt die Fehler des Pakets mit einem Namen auf, etwa `mcp_access_area_closed`; übersetze über diese Namen, denn der englische Text darf sich in einem Patch ändern. `offered_to(&user)` listet die Bereiche, die ein Benutzer einem neuen Token geben darf, `reaches(&user, &token, area)`, ob das `ApiToken` eines Benutzers einen Bereich erreicht, `access_of` und `is_connected` sagen etwas über ein Token, und `ListedToken` ist ein Token, wie eine Seite es zeigt, mit der URL, die es widerruft. `McpRequest` lässt das Geheimnis des Tokens und die Header seiner Anfrage aus seiner Debug-Ausgabe weg.
 
 ## Die Routen
 
@@ -349,27 +360,29 @@ Nach `cargo update` mit `ui` `laravel mcp-access:ui` ausführen, damit die Seite
 
 0.2 hält keine eigenen Tokens mehr: MCP-Clients melden sich mit API-Tokens an. Die Migration `mcp_tokens_become_api_tokens` zieht jedes Token um, und die Tokens deiner Benutzer wirken weiter:
 
-1. Nimm `laravel-rust-api-tokens` und `schemars` auf und richte den Provider der API-Tokens vor diesem ein, mit `.prefix("cm")`, `.abilities(Abilities::new(laravel_rust_mcp_access::abilities::<Area>()))` und **`.accept_tokens_without_checksum()`**: Die Tokens von 0.1 haben keine Prüfsumme. Ohne eine dürfen nur die umgezogenen Tokens kommen, als ohne Prüfsumme ausgestellt markiert; ein neues Token, dem sie abgeschnitten wurde, bleibt abgewiesen. Hat jeder Client ein neues Token, spätestens bevor die umgezogenen ablaufen, nimm die Zeile wieder heraus, dann hören die alten auf zu wirken.
+1. Nimm `laravel-rust-api-tokens` und `schemars` auf und richte den Provider der API-Tokens vor diesem ein, mit `.prefix("cm")`, `.abilities(Abilities::new(laravel_rust_mcp_access::abilities::<Area>()))` und **`.accept_tokens_without_checksum()`**: Die Tokens von 0.1 haben keine Prüfsumme. Ohne eine dürfen nur die umgezogenen Tokens kommen, als ohne Prüfsumme ausgestellt markiert; ein neues Token, dem sie abgeschnitten wurde, bleibt abgewiesen. Hat jeder Client ein neues Token, spätestens bevor die umgezogenen ablaufen, nimm die Zeile wieder heraus, dann hören die alten auf zu wirken. Welche umgezogenen Tokens noch benutzt werden, und von wem, sagt die Datenbank: `SELECT holder_type, holder_id, name, last_used_at FROM api_tokens WHERE issued_without_checksum AND last_used_at > CURRENT_TIMESTAMP - INTERVAL '30 days'` (auf MySQL `INTERVAL 30 DAY`).
 2. Mach aus deinen `Area`-Konstanten ein Enum, das `McpArea` implementiert, mit Fähigkeiten **gleichen Namens**: Die umgezogenen Tokens behalten ihre Bereiche unter diesen Namen. Aus `.opt_in()` wird eine Fähigkeit ohne `.preselected()`, jede andere bekommt `.preselected()`.
-3. `McpHolder` verliert `mcp_holder`, `mcp_holder_id` und `reaches`: Implementiere stattdessen `HasApiTokens`, mit `find_token_holder`, `token_holder_id` und `may_grant`, das für jeden Bereich antwortet, was `reaches` geantwortet hat. `may_use_mcp` hat keine Vorgabe mehr, und `translate` nimmt eine `Notice`.
+3. `McpHolder` verliert `mcp_holder` und `mcp_holder_id`: Implementiere stattdessen `HasApiTokens`, mit `find_token_holder` und `token_holder_id` und `may_grant` für `mcp:write`, für jede Art von Inhaber und ebenso für ein Enum über sie. Aus `reaches(&self, &Area)` wird `may_reach(&self, Area)`, das antwortet, was es geantwortet hat. `may_use_mcp` hat keine Vorgabe mehr, und `translate` nimmt eine `Notice`; übersetze auch `mcp-access.try_again_in_a_second` und `mcp-access.try_again_in` und `mcp_access_write_closed`, neu in `MESSAGES`.
 4. `McpAccessServiceProvider::new` nimmt nur noch die Werkzeuge; `max_tokens_per_holder` und `max_lookups_at_once` sind jetzt Einstellungen der API-Tokens.
 5. Werkzeuge: `area()` gibt dein Enum zurück, `input_schema()` eine Map, am besten `schema::<T>()` mit einem `T`, das `JsonSchema` ableitet.
-6. `issue` nimmt `NewToken { name, access, areas, expires_in_days }` und gibt das `NewAccessToken` der API-Tokens zurück. `Expiry`, `Issued`, `McpToken`, `tokens_of`, `has_tokens`, `revoke_all_of`, `TokenLimit`, `LookupLimit`, `TOO_MANY_TOKENS` und `NAME_INVISIBLE` sind weg; ihre Gegenstücke sind die der API-Tokens. `USER` ist `laravel_rust_api_tokens::USER`.
-7. Das Protokoll: `McpAction::source` und `by` unter den Argumenten sind weg; lies `origin()`. `McpAdministration::made_by` bekommt alle Personen einer Seite auf einmal und antwortet je Inhaber. `McpSettings` hat keine öffentlichen Felder mehr und ist nicht `Deserialize`: Lies `is_enabled()` und `state(area)`, ändere es mit `with_enabled` und `with_state`.
-8. Die Konsolenbefehle `mcp-access:issue-token`, `mcp-access:tokens` und `mcp-access:revoke-token` sind weg: Nimm `api-tokens:issue`, `api-tokens:list` und `api-tokens:revoke`.
-9. Mit `ui` `laravel mcp-access:ui` ausführen. Das Formular für ein neues Token schickt `access` (`read` oder `read_write`) und `expires_in_days` statt `read_only` und `expiry`, und der Abschnitt nimmt `lifetimes`, die Tage zur Wahl, statt `expiries`.
+6. `issue` nimmt `NewToken { name, access, areas, expires_in_days }` und gibt das `NewAccessToken` der API-Tokens zurück. `Expiry`, `Issued`, `McpToken`, `tokens_of`, `has_tokens`, `revoke_all_of`, `TokenLimit`, `LookupLimit`, `TOO_MANY_TOKENS` und `NAME_INVISIBLE` sind weg; ihre Gegenstücke sind die der API-Tokens, etwa `holder.revoke_tokens()`, wo ein Konto gelöscht wird. `USER` ist `laravel_rust_api_tokens::USER`. `reaches(&holder, &token, area)` ist asynchron und fragt den Inhaber.
+7. Seiten: `Areas` ist nicht mehr öffentlich, löse es also nicht auf; `ListedToken::new::<Area>(token, revoke)` ist asynchron und findet die Bereiche und den letzten Client selbst. `Holder::of` gibt ein `laravel::Result` zurück. In `oversight` ist `TokenStatus::ALL` ein Slice, `tokens::list` gibt einen `Paginator<ApiToken>` zurück, und `tokens::destroy` nimmt ein `ApiToken`.
+8. Das Protokoll: `McpAction::source` und `by` unter den Argumenten sind weg; lies `origin()`. `McpAdministration::made_by` bekommt alle Personen einer Seite auf einmal und antwortet je Inhaber. `McpSettings` hat keine öffentlichen Felder mehr und ist nicht `Deserialize`: Lies `is_enabled()` und `state(area)`, ändere es mit `with_enabled` und `with_state`.
+9. Die Konsolenbefehle `mcp-access:issue-token`, `mcp-access:tokens` und `mcp-access:revoke-token` sind weg: Nimm `api-tokens:issue`, `api-tokens:list` und `api-tokens:revoke`.
+10. Mit `ui` `laravel mcp-access:ui` ausführen. Das Formular für ein neues Token schickt `access` (`read` oder `read_write`) und `expires_in_days` statt `read_only` und `expiry`, und der Abschnitt nimmt `lifetimes`, die Tage zur Wahl, statt `expiries`.
 
 Was die Migration mit jedem Token macht:
 
 - Gleiche ID, gleicher Hash seines Geheimnisses, gleicher Inhaber, Name und gleiche Nutzungszeiten. Seine Bereiche werden seine Fähigkeiten, und `mcp:write` kommt dazu, außer es durfte nur lesen.
-- Ein Token, das nie ablief, gilt ab der Migration 365 Tage, so lange, wie ein API-Token höchstens gelten darf, und die Migration schreibt eine Warnung mit ihrer Zahl ins Log; eines mit Ablauf behält ihn, ein abgelaufenes bleibt abgelaufen, und ein widerrufenes hat 0.1 gelöscht, es bleibt weg. Kein neues Token bekommt die ID eines alten, auch nicht eines widerrufenen.
+- Ein Token, das nie ablief, gilt ab der Migration 365 Tage, so lange, wie ein API-Token höchstens gelten darf, und die Migration schreibt eine Warnung mit ihrer Zahl ins Log, sobald sie committet ist; eines mit Ablauf behält ihn, ein abgelaufenes bleibt abgelaufen, und ein widerrufenes hat 0.1 gelöscht, es bleibt weg. Auf PostgreSQL bekommt kein neues Token die ID eines alten, auch nicht eines widerrufenen; zu MySQL und SQLite siehe [Grenzen](#grenzen).
 - Der Client, der es zuletzt genutzt hat, zieht nach `mcp_token_clients` um.
 - Ein MCP-Token, dessen ID schon ein API-Token hat, kann nicht umziehen. Es hört auf zu wirken, seine Protokolleinträge behalten seinen Namen, aber nicht mehr seine ID, und die Migration schreibt eine Warnung mit ihrer Zahl ins Log. Solche Tokens kann es nur in Anwendungen geben, die vorher schon API-Tokens ausgestellt haben; ihre Inhaber brauchen neue.
-- Das Protokoll behält jeden Eintrag: Die im Browser gemachten behalten, wer sie gemacht hat, in eigenen Spalten, `by` verlässt ihre Argumente. Ein Eintrag aus der Zeit, bevor Inhaber Arten hatten, gilt als von einem Inhaber seiner eigenen Art gemacht.
+- Das Protokoll behält jeden Eintrag: Die im Browser gemachten behalten, wer sie gemacht hat, in eigenen Spalten, `by` verlässt ihre Argumente. Ein `by` aus der Zeit, bevor Inhaber Arten hatten, nennt einen Inhaber von der Art des Eintrags, denn damals waren beide Benutzer. Ein Eintrag, dessen Argumente kein Objekt waren, hat kein `by` behalten und bleibt `Origin::Unrecorded`, statt jemandem zugeschrieben zu werden.
 
 ## Grenzen
 
 - **Schalter, die vor ihrem ersten Lesen kaputtgehen.** Dass überhaupt Zustände der Bereiche gespeichert wurden, merkt sich das erste Lesen über `McpSettings` (die Einstellungsseite, das Ausstellen eines Tokens, jede MCP-Anfrage). Zustände, die ohne ein solches Lesen gespeichert wurden, nur von `feature::all()` oder von 0.1.1 und früher, und vor einem kaputtgehen oder gelöscht werden, gelten als nie gespeichert und öffnen jeden Bereich; ebenso Zustände, die gelöscht werden, während das Merkzeichen selbst kein JSON mehr ist. Das zu schließen bräuchte einen Feature-Speicher des Frameworks, der einen Wert und sein Merkzeichen zusammen schreibt, und den bietet er nicht öffentlich an.
+- **Der Umstieg von 0.1 ist für PostgreSQL gemacht.** Auf PostgreSQL läuft er in einer Transaktion und rückt die Sequenz hinter jede ID, die ein MCP-Token je hatte. MySQL committet jede Änderung einer Tabelle sofort, ein Umstieg, der mittendrin scheitert, bleibt also halb und muss von Hand zu Ende gebracht werden; und auf MySQL und SQLite kann ein neues Token die ID eines Tokens bekommen, das in 0.1 zuletzt widerrufen wurde. Diese ID öffnet nichts, denn das alte Geheimnis passt nicht zum neuen Token, und das Protokoll hatte sie schon losgelassen.
 - **Die Grenzen der Tokens sind die der API-Tokens.** Drossel, gleichzeitige Abfragen und die Token-Grenze gelten, wie `laravel-rust-api-tokens` sie beschreibt, mit dessen eigenen Grenzen.
 - **Keine Sitzungen, keine Benachrichtigungen.** Der Endpunkt beantwortet jede Anfrage für sich; ungefragt schickt er nichts.
 - **Clients ab Mitte 2025.** Die Protokollversion 2025-03-26 bietet er nicht an: Ein Client, der nur diese spricht, etwa einer auf dem TypeScript-SDK vor 1.13, bekommt von `initialize` 2025-11-25 zurück und hört dort mit seiner eigenen Meldung auf. Eine Anfrage nach `initialize` ohne `MCP-Protocol-Version` bekommt `400` mit `-32020`.

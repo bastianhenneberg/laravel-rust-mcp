@@ -20,7 +20,7 @@ async fn a_token_from_the_api_tokens_command_reaches_its_areas(app: Application)
     .assert_output_contains("cm_");
 
     let token = ApiToken::query().first_or_fail().await?;
-    assert!(reaches(&token, Area::Notes));
+    assert!(reaches(&ada, &token, Area::Notes).await?);
     assert_eq!(access_of(&token), Access::ReadWrite);
 
     Ok(())

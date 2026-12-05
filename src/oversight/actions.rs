@@ -155,6 +155,7 @@ impl ListedAction {
             Origin::Browser { by: holder, name } => {
                 (true, Some(by.get(&holder).cloned().unwrap_or(name)), String::new())
             }
+            Origin::Unrecorded => (true, None, String::new()),
         };
 
         Self {
@@ -228,7 +229,7 @@ pub async fn index(Query(filter): Query<ActionFilter>, request: Request) -> lara
         .iter()
         .filter_map(|action| match action.origin() {
             Origin::Browser { by, .. } => Some(by),
-            Origin::Token { .. } => None,
+            Origin::Token { .. } | Origin::Unrecorded => None,
         })
         .collect::<BTreeSet<_>>()
         .into_iter()

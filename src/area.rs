@@ -53,10 +53,11 @@ pub enum Access {
 /// }
 /// ```
 ///
-/// Each area is an API token [`Ability`]: a token reaches an area while it has the area's ability and its holder may
-/// still [grant](HasApiTokens::may_grant) it. Declare the abilities as `const`s, so a misspelt name stops the build, and
-/// hand them to the API tokens' provider with [`abilities`](crate::abilities). The ability's name is stored with each
-/// token and its label shown on the pages; one that is [preselected](Ability::preselected) is ticked for a new token.
+/// Each area is an API token [`Ability`]: a token reaches an area while it has the area's ability, and its holder may
+/// still [reach](McpHolder::may_reach) the area and [grant](HasApiTokens::may_grant) the ability. Declare the abilities
+/// as `const`s, so a misspelt name stops the build, and hand them to the API tokens' provider with
+/// [`abilities`](crate::abilities). The ability's name is stored with each token and its label shown on the pages; one
+/// that is [preselected](Ability::preselected) is ticked for a new token.
 pub trait McpArea: Copy + Eq + fmt::Debug + Send + Sync + 'static {
     /// Every area, in the order the pages show them.
     const ALL: &'static [Self];
@@ -163,10 +164,11 @@ pub async fn offered_to<H: McpHolder>(holder: &H) -> laravel::Result<Vec<Offered
     let settings = McpSettings::current().await?;
     let asked: Vec<Ability> = H::Area::ALL.iter().map(|area| area.ability()).collect();
     let granted = holder.grantable(asked).await?;
+    let reachable = reachable(holder).await?;
 
-    Ok(H::Area::ALL
-        .iter()
-        .map(|area| area.ability())
+    Ok(reachable
+        .into_iter()
+        .map(McpArea::ability)
         .filter(|ability| granted.iter().any(|granted| granted.name() == ability.name()))
         .map(|ability| OfferedArea {
             name: ability.name(),
@@ -180,8 +182,8 @@ pub async fn offered_to<H: McpHolder>(holder: &H) -> laravel::Result<Vec<Offered
 /// Whoever holds tokens, as far as MCP needs to know them beyond [`HasApiTokens`]: the application's users, and perhaps
 /// service accounts.
 ///
-/// A token reaches an area while its holder may [grant](HasApiTokens::may_grant) the area's ability, asked on every
-/// request, so a token never does more than its holder may now.
+/// A token reaches an area while its holder may [reach](Self::may_reach) it and [grant](HasApiTokens::may_grant) its
+/// ability, both asked on every request, so a token never does more than its holder may now.
 pub trait McpHolder: HasApiTokens {
     /// The application's areas.
     type Area: McpArea;
@@ -192,6 +194,12 @@ pub trait McpHolder: HasApiTokens {
     /// Whether the holder may use MCP at all right now, such as while they hold the application's permission for it.
     /// Checked on every request after the token, so a token stops working for MCP the moment this no longer holds.
     fn may_use_mcp(&self) -> impl Future<Output = laravel::Result<bool>> + Send;
+
+    /// Whether the holder may reach `area`, such as an administrator the administration. Answer with a `match` over
+    /// every area, so that an area added later stays closed until the application decides who reaches it: unlike
+    /// [`may_grant`](HasApiTokens::may_grant), which grants everything unless the application says otherwise, this has
+    /// no default.
+    fn may_reach(&self, area: Self::Area) -> impl Future<Output = laravel::Result<bool>> + Send;
 
     /// Runs `work`, everything a request does after it signed in, in the holder's language. Without translations, as
     /// it is.
@@ -208,4 +216,16 @@ pub trait McpHolder: HasApiTokens {
     fn translate_errors(&self, errors: InvalidInput) -> InvalidInput {
         errors
     }
+}
+
+/// The areas `holder` may reach, in the order the pages show them.
+pub(crate) async fn reachable<H: McpHolder>(holder: &H) -> laravel::Result<Vec<H::Area>> {
+    let mut reachable = Vec::new();
+    for &area in H::Area::ALL {
+        if holder.may_reach(area).await? {
+            reachable.push(area);
+        }
+    }
+
+    Ok(reachable)
 }

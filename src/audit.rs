@@ -54,22 +54,25 @@ pub enum Origin {
         /// Their name at the time.
         name: String,
     },
+    /// A page of the application, logged by 0.1 without who made the change.
+    Unrecorded,
 }
 
 impl McpAction {
     /// Where the change came from.
     #[must_use]
     pub fn origin(&self) -> Origin {
-        // A check in the table keeps either the token's columns or those of who made it in the browser...
-        match (&self.by_type, self.by_id) {
-            (Some(kind), Some(id)) => Origin::Browser {
+        // A check in the table keeps either the token's columns, or those of who made it in the browser, or none...
+        match (&self.by_type, self.by_id, &self.token_name) {
+            (Some(kind), Some(id), _) => Origin::Browser {
                 by: Holder::new(kind, id),
                 name: self.by_name.clone().unwrap_or_default(),
             },
-            _ => Origin::Token {
+            (_, _, Some(name)) => Origin::Token {
                 id: self.token_id,
-                name: self.token_name.clone().unwrap_or_default(),
+                name: name.clone(),
             },
+            _ => Origin::Unrecorded,
         }
     }
 }

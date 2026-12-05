@@ -1,7 +1,7 @@
 //! MCP for Laravel for Rust applications, where every client signs in with an API token that acts as its holder.
 //!
-//! A token never does more than its holder: it reaches only the [areas](McpArea) its owner chose and still may grant,
-//! and among those only what the holder may do there themselves, which the application decides through
+//! A token never does more than its holder: it reaches only the [areas](McpArea) its owner chose and still may reach
+//! and grant, and among those only what the holder may do there themselves, which the application decides through
 //! [`McpHolder`]. Each [`Tool`] does what a page of the application does, through the same code. The tokens are
 //! those of `laravel-rust-api-tokens`, which issues, checks and limits them.
 #![warn(

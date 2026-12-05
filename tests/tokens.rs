@@ -61,8 +61,8 @@ async fn a_token_is_an_api_token_with_its_areas_and_writing_as_abilities(_app: A
     let writing = ApiToken::find_or_fail(writing.token.id).await?;
     assert_eq!(abilities(&writing), [WRITE.name(), NOTES.name()]);
     assert_eq!(access_of(&writing), Access::ReadWrite);
-    assert!(reaches(&writing, Area::Notes));
-    assert!(!reaches(&writing, Area::Admin));
+    assert!(reaches(&ada, &writing, Area::Notes).await?);
+    assert!(!reaches(&ada, &writing, Area::Admin).await?);
     let reading = ApiToken::find_or_fail(reading.token.id).await?;
     assert_eq!(abilities(&reading), [NOTES.name()]);
     assert_eq!(access_of(&reading), Access::Read);
@@ -74,7 +74,7 @@ async fn a_token_is_an_api_token_with_its_areas_and_writing_as_abilities(_app: A
 }
 
 #[laravel::test(app = common::create)]
-async fn a_token_reaches_only_areas_its_holder_may_grant(_app: Application) -> laravel::Result<()> {
+async fn a_token_reaches_only_areas_its_holder_may_reach(_app: Application) -> laravel::Result<()> {
     let ada = User::named("Ada").await?;
 
     for areas in [&[][..], &[Area::Admin][..], &[Area::Notes, Area::Admin][..]] {

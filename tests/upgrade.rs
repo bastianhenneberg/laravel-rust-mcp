@@ -161,6 +161,21 @@ async fn upgrade() -> laravel::Result<Vec<String>> {
     Ok(warnings.logged())
 }
 
+/// What the migration logs when it fails after doing all its work, and so rolls back.
+async fn upgrade_rolled_back() -> Vec<String> {
+    let warnings = Warnings::default();
+    let listening = tracing::subscriber::set_default(warnings.clone());
+    let failed = db::transaction(async |tx| {
+        upgrade::migrate(tx).await?;
+        Err::<(), _>(laravel::abort(500))
+    })
+    .await;
+    drop(listening);
+    assert!(failed.is_err());
+
+    warnings.logged()
+}
+
 async fn call(app: &Application, plain: &str, tool: &str) -> TestResponse {
     let arguments = if tool == "notes_add" {
         json!({ "body": "Milk" })
@@ -216,16 +231,18 @@ async fn tokens_of_0_1_keep_working_as_api_tokens_with_the_same_reach(app: Appli
     let gone = old_token(&ada, "Gone", json!(["notes"]), false, None, None).await?;
     revoked(&gone).await?;
 
+    // A run that rolls back changes nothing, so it warns of nothing...
+    assert_eq!(upgrade_rolled_back().await, Vec::<String>::new());
     let warnings = upgrade().await?;
 
-    // Each warning counts what changed for the holders...
+    // Each warning counts what changed for the holders, once it has...
     assert_eq!(warnings.len(), 2, "{warnings:?}");
     assert!(warnings[0].contains("never_expired=1"), "{warnings:?}");
     assert!(warnings[1].contains("left_behind=1"), "{warnings:?}");
 
     // The tokens are API tokens under their ids, their areas abilities, writing one of them...
     let forever_now = ApiToken::find_or_fail(forever.id).await?;
-    assert!(reaches(&forever_now, Area::Notes));
+    assert!(reaches(&ada, &forever_now, Area::Notes).await?);
     assert_eq!(access_of(&forever_now), Access::ReadWrite);
     let days = (forever_now.expires_at.as_second() - laravel::now().timestamp().as_second() + 60) / 86_400;
     assert_eq!(
@@ -306,6 +323,7 @@ async fn the_log_of_0_1_keeps_where_each_entry_came_from(_app: Application) -> l
     )
     .await?;
     let before_kinds = old_entry(&ada, None, "web", json!({ "by": { "id": olga.id, "name": "Olga" } })).await?;
+    let unrecorded = old_entry(&ada, None, "web", json!(["New"])).await?;
 
     upgrade().await?;
 
@@ -336,6 +354,9 @@ async fn the_log_of_0_1_keeps_where_each_entry_came_from(_app: Application) -> l
         assert_eq!((by.kind.as_str(), by.id, name.as_str()), ("user", olga.id, "Olga"));
         assert!(McpAction::find_or_fail(entry).await?.arguments.0.get("by").is_none());
     }
+    // An entry that kept no one isn't put down to its holder...
+    assert_eq!(origin(unrecorded).await?, Origin::Unrecorded);
+    assert_eq!(McpAction::find_or_fail(unrecorded).await?.arguments.0, json!(["New"]));
 
     Ok(())
 }
@@ -408,14 +429,27 @@ async fn the_log_keeps_either_a_token_or_who_made_the_change(_app: Application) 
 
     row(Some("Laptop"), None).await?;
     row(None, Some("Ada")).await?;
-    for refused in [row(Some("Laptop"), Some("Ada")).await, row(None, None).await] {
+    // Kept by 0.1 without who made it...
+    row(None, None).await?;
+    let half = create!(McpAction {
+        holder_type: "user".to_owned(),
+        holder_id: ada.id,
+        holder_name: "Ada".to_owned(),
+        by_name: Some("Ada".to_owned()),
+        tool: "notes_add".to_owned(),
+        arguments: Json(json!({})),
+        outcome: Outcome::Done,
+        created_at: laravel::now().timestamp(),
+    })
+    .await;
+    for refused in [row(Some("Laptop"), Some("Ada")).await, half] {
         let refused = refused.unwrap_err();
         assert!(
             format!("{refused:?}").contains("mcp_actions_origin_check"),
             "{refused:?}"
         );
     }
-    assert_eq!(McpAction::query().count().await?, 2);
+    assert_eq!(McpAction::query().count().await?, 3);
 
     Ok(())
 }

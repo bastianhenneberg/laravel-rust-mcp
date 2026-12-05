@@ -6,14 +6,14 @@ use laravel_rust_api_tokens::{Ability, ApiToken, NewAccessToken};
 use serde::Serialize;
 use unicode_general_category::{GeneralCategory, get_general_category};
 
-use crate::area::{Access, Areas, McpArea, McpHolder, WRITE};
+use crate::area::{Access, Areas, McpArea, McpHolder, WRITE, reachable};
 use crate::settings::McpSettings;
 
 /// The error under `areas` when a new token would reach none. Listed in [`MESSAGES`](crate::MESSAGES).
 pub const AREAS_REQUIRED: &str = "Choose at least one area.";
 
-/// The error under `areas` when a new token would reach an area its holder may not grant, or one switched off. Listed
-/// in [`MESSAGES`](crate::MESSAGES).
+/// The error under `areas` when a new token would reach an area its holder may not reach or grant, or one switched off.
+/// Listed in [`MESSAGES`](crate::MESSAGES).
 pub const AREA_CLOSED: &str = "You have no access to this area.";
 
 /// The error under `access` when a new token would write, but its holder may not grant [`WRITE`]. Listed in
@@ -57,11 +57,12 @@ pub async fn issue<H: McpHolder>(holder: &H, new: NewToken<H::Area>) -> laravel:
         abilities.push(WRITE);
     }
     let granted = holder.grantable(abilities.clone()).await?;
+    let reachable = reachable(holder).await?;
     let refused = |ability: &Ability| !granted.iter().any(|granted| granted.name() == ability.name());
     if new
         .areas
         .iter()
-        .any(|area| refused(&area.ability()) || settings.closes_area(*area))
+        .any(|area| !reachable.contains(area) || refused(&area.ability()) || settings.closes_area(*area))
     {
         invalid!(areas => AREA_CLOSED);
     }
@@ -76,11 +77,14 @@ pub async fn issue<H: McpHolder>(holder: &H, new: NewToken<H::Area>) -> laravel:
     }
 }
 
-/// Whether `token` reaches `area`: it has the area's ability, and, on the token a request came with, its holder may
-/// still grant it.
-#[must_use]
-pub fn reaches(token: &ApiToken, area: impl McpArea) -> bool {
-    token.can(area.ability())
+/// Whether `holder`'s `token` reaches `area`: it has the area's ability, its holder may still
+/// [reach](McpHolder::may_reach) the area, and, on the token a request came with, may still grant the ability.
+///
+/// # Errors
+///
+/// When [`McpHolder::may_reach`] fails.
+pub async fn reaches<H: McpHolder>(holder: &H, token: &ApiToken, area: H::Area) -> laravel::Result<bool> {
+    Ok(token.can(area.ability()) && holder.may_reach(area).await?)
 }
 
 /// How far `token` may act within its areas.

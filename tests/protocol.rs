@@ -2,15 +2,16 @@ mod common;
 
 use std::net::Ipv4Addr;
 
-use common::{Area, Note, User};
+use common::{ADMIN, Area, Note, User};
 use laravel::feature;
 use laravel::model::{create, update};
 use laravel::rate_limit::{self, Limit};
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
-use laravel_rust_api_tokens::ApiToken;
+use laravel_rust_api_tokens::{ApiToken, HasApiTokens};
 use laravel_rust_mcp_access::{
-    ARGUMENTS_UNREADABLE, Access, AreaState, ListedToken, McpAction, McpSettings, Origin, Outcome, is_connected, prune,
+    ARGUMENTS_UNREADABLE, Access, AreaState, ListedToken, McpAction, McpSettings, Origin, Outcome, WRITE, is_connected,
+    prune, reaches,
 };
 use serde_json::Value;
 
@@ -701,6 +702,35 @@ async fn a_token_sees_only_the_tools_of_its_areas_that_its_user_may_use(app: App
     rpc(&app, &everything, "tools/call", json!({ "name": "nothing" }))
         .await
         .assert_json(json!({ "error": { "code": -32602, "message": "Unknown tool: nothing" } }));
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn a_token_reaches_no_area_its_holder_may_not_reach_whatever_it_was_given(
+    app: Application,
+) -> laravel::Result<()> {
+    let ada = User::named("Ada").await?;
+
+    // Granting every area, the API tokens give her a token for the administration...
+    let given = ada.create_token("Laptop").abilities([ADMIN, WRITE]).await?;
+    let token = ApiToken::find_or_fail(given.token.id).await?;
+    let plain = given.plain_text_token.expose();
+
+    assert!(token.can(ADMIN));
+    assert!(!reaches(&ada, &token, Area::Admin).await?);
+    assert_eq!(listed(&app, plain).await, Vec::<String>::new());
+    for tool in ["admin_users_count", "admin_request_shown"] {
+        rpc(&app, plain, "tools/call", json!({ "name": tool }))
+            .await
+            .assert_ok()
+            .assert_json(json!({ "error": { "code": -32602, "message": format!("Unknown tool: {tool}") } }));
+    }
+
+    let mut ada = ada;
+    update!(ada { is_admin: true }).await?;
+    assert!(reaches(&ada, &token, Area::Admin).await?);
+    assert_eq!(listed(&app, plain).await, ["admin_users_count", "admin_request_shown"]);
 
     Ok(())
 }

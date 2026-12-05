@@ -86,8 +86,16 @@ pub(crate) async fn serve<U: McpHolder + 'static>(
     // without a working token reads the endpoint's own switch alone...
     feature::all().await?;
 
+    let mut reached = Vec::new();
+    for &area in U::Area::ALL {
+        if token::reaches(&user, &token, area).await? {
+            reached.push(area);
+        }
+    }
+
     let session = Session {
         user,
+        reached,
         settings: McpSettings::current().await?,
         tools: laravel::resolve::<Tools<U>>().await?,
         secrets: laravel::resolve::<SecretFields>().await?,
@@ -99,6 +107,8 @@ pub(crate) async fn serve<U: McpHolder + 'static>(
 
 struct Session<U: McpHolder + 'static> {
     user: U,
+    /// The areas the token reaches, whether switched on or not.
+    reached: Vec<U::Area>,
     settings: McpSettings,
     tools: Inject<Tools<U>>,
     secrets: Inject<SecretFields>,
@@ -156,17 +166,17 @@ impl<U: McpHolder + 'static> Session<U> {
         }
     }
 
-    /// The tools this token may use: within its areas, which its holder may still grant and which are switched on, and
-    /// only reading unless it may write and the area is fully on.
+    /// The tools this token may use: within its areas, which its holder may still reach and grant and which are switched
+    /// on, and only reading unless it may write and the area is fully on.
     fn usable(&self) -> Vec<&Arc<dyn Tool<U>>> {
         let token = self.request.token();
         let writes = token.can(WRITE);
-        let reached: Vec<(U::Area, bool)> = U::Area::ALL
+        let reached: Vec<(U::Area, bool)> = self
+            .reached
             .iter()
             .filter_map(|&area| {
                 let state = self.settings.state(area);
-                (state != AreaState::Off && token::reaches(token, area))
-                    .then_some((area, state == AreaState::On && writes))
+                (state != AreaState::Off).then_some((area, state == AreaState::On && writes))
             })
             .collect();
 
@@ -487,8 +497,10 @@ fn seconds_to_wait(limited: &TooManyAttempts) -> u64 {
 }
 
 /// What a client reads when it has to wait, in the holder's language.
+/// How long to wait, a sentence for each number the languages say differently, as the translations have no plurals.
 fn waiting(seconds: Option<u64>, translate: impl Fn(Notice) -> String) -> String {
     match seconds {
+        Some(1) => translate(Notice::TryAgainInASecond),
         Some(seconds) => translate(Notice::TryAgainIn).replace(":seconds", &seconds.to_string()),
         None => translate(Notice::TooManyAttempts),
     }
@@ -532,7 +544,8 @@ fn to_value(value: &impl serde::Serialize) -> Value {
 mod tests {
     use laravel::axum::http::{HeaderMap, HeaderValue};
 
-    use super::{same_origin, sole_header};
+    use super::{same_origin, sole_header, waiting};
+    use crate::Notice;
 
     const OWN: &str = "https://app.example";
 
@@ -559,6 +572,15 @@ mod tests {
         ] {
             assert!(!same_origin(&refused, OWN), "{refused:?}");
         }
+    }
+
+    #[test]
+    fn one_second_to_wait_is_one_second_not_one_seconds() {
+        let english = |notice: Notice| notice.english().to_owned();
+
+        assert_eq!(waiting(Some(1), english), "Too many attempts. Try again in 1 second.");
+        assert_eq!(waiting(Some(2), english), "Too many attempts. Try again in 2 seconds.");
+        assert_eq!(waiting(None, english), "Too many attempts. Try again in a moment.");
     }
 
     #[test]

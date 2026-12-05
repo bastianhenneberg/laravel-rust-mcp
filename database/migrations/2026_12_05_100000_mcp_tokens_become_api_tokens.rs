@@ -38,10 +38,14 @@ async fn move_tokens(tx: &mut AnyTransaction<'_>, sql: &Sql) -> laravel::Result<
         .await?
         .unwrap_or_default();
     if never_expired > 0 {
-        tracing::warn!(
-            never_expired,
-            "MCP tokens that never expired now expire in 365 days; their holders need new ones by then."
-        );
+        tx.after_commit(move || async move {
+            tracing::warn!(
+                never_expired,
+                "MCP tokens that never expired now expire in 365 days; their holders need new ones by then."
+            );
+            Ok(())
+        })
+        .await?;
     }
     tx.query(AssertSqlSafe(format!(
         "INSERT INTO api_tokens
@@ -65,10 +69,14 @@ async fn move_tokens(tx: &mut AnyTransaction<'_>, sql: &Sql) -> laravel::Result<
         .await?
         .unwrap_or_default();
     if left_behind > 0 {
-        tracing::warn!(
-            left_behind,
-            "MCP tokens whose id an API token already had stopped working; their holders need new ones."
-        );
+        tx.after_commit(move || async move {
+            tracing::warn!(
+                left_behind,
+                "MCP tokens whose id an API token already had stopped working; their holders need new ones."
+            );
+            Ok(())
+        })
+        .await?;
     }
     tx.query(AssertSqlSafe(format!(
         "INSERT INTO mcp_token_clients (token_id, name, created_at, updated_at)
@@ -78,7 +86,8 @@ async fn move_tokens(tx: &mut AnyTransaction<'_>, sql: &Sql) -> laravel::Result<
     .statement()
     .await?;
     if tx.driver() == Driver::Postgres {
-        // Beyond every id an MCP token ever had, revoked ones too, so that no new token takes the id of an old one...
+        // On Postgres, beyond every id an MCP token ever had, revoked ones too, so that no new token takes the id of an
+        // old one. MySQL and SQLite go on from the highest id moved...
         tx.query(
             "SELECT setval(pg_get_serial_sequence('api_tokens', 'id'), GREATEST(
                 (SELECT COALESCE(MAX(id), 0) FROM api_tokens),
@@ -109,13 +118,14 @@ async fn split_origins(tx: &mut AnyTransaction<'_>, sql: &Sql) -> laravel::Resul
     )))
     .statement()
     .await?;
-    // Who made a change in the browser was kept as `by` among its arguments. An entry without one names its holder...
+    // Who made a change in the browser was kept as `by` among its arguments, without a kind from before holders had
+    // kinds, when both were users. An entry whose arguments weren't an object kept no one, and keeps no one...
     tx.query(AssertSqlSafe(format!(
         "UPDATE mcp_actions SET token_id = NULL, token_name = NULL,
-            by_type = COALESCE({by_kind}, holder_type),
-            by_id = COALESCE({by_id}, holder_id),
-            by_name = COALESCE({by_name}, holder_name),
-            arguments = {without_by}
+            by_type = CASE WHEN {by_id} IS NULL THEN NULL ELSE COALESCE({by_kind}, holder_type) END,
+            by_id = {by_id},
+            by_name = CASE WHEN {by_id} IS NULL THEN NULL ELSE COALESCE({by_name}, '') END,
+            arguments = CASE WHEN {by_id} IS NULL THEN arguments ELSE {without_by} END
         WHERE source = 'web'",
         by_kind = sql.by_field("kind"),
         by_id = sql.by_id,
@@ -132,17 +142,16 @@ async fn split_origins(tx: &mut AnyTransaction<'_>, sql: &Sql) -> laravel::Resul
                 .foreign(["token_id"])
                 .references("api_tokens", ["id"])
                 .null_on_delete();
+            let nobody = col("by_type").is_null() & col("by_id").is_null() & col("by_name").is_null();
             table.check(
                 "mcp_actions_origin_check",
-                (col("token_name").is_not_null()
-                    & col("by_type").is_null()
-                    & col("by_id").is_null()
-                    & col("by_name").is_null())
+                (col("token_name").is_not_null() & nobody.clone())
                     | (col("token_id").is_null()
                         & col("token_name").is_null()
                         & col("by_type").is_not_null()
                         & col("by_id").is_not_null()
-                        & col("by_name").is_not_null()),
+                        & col("by_name").is_not_null())
+                    | (col("token_id").is_null() & col("token_name").is_null() & nobody),
             );
         })
         .await
