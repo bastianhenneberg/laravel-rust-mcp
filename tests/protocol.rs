@@ -141,6 +141,7 @@ async fn a_request_without_a_working_token_is_turned_away_alike(app: Application
 #[laravel::test(app = common::create)]
 async fn guessing_tokens_is_slowed_down(app: Application) -> laravel::Result<()> {
     let guess = guess().await?;
+    app.freeze_time();
     for _ in 0..30 {
         rpc(&app, &guess, "ping", json!({})).await.assert_unauthorized();
     }
