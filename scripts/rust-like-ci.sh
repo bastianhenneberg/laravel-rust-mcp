@@ -19,7 +19,7 @@ printf 'FROM rust:%s\nRUN rustup component add rustfmt clippy\n' "$version" |
     docker build -q -t "$image" - >/dev/null
 
 cleanup() {
-    docker rm -f "$run-postgres" >/dev/null 2>&1 || true
+    docker rm -fv "$run-postgres" >/dev/null 2>&1 || true
     docker network rm "$run" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
