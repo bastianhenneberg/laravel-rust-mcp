@@ -1,5 +1,7 @@
 mod common;
 
+use std::net::Ipv4Addr;
+
 use common::{Note, User};
 use laravel::feature;
 use laravel::model::{create, update};
@@ -13,7 +15,12 @@ const CAPABILITIES_META: &str = "io.modelcontextprotocol/clientCapabilities";
 
 /// A request as a client of 2026-07-28 sends it: its version and capabilities in `_meta`, the version, method and
 /// tool mirrored in headers.
-async fn rpc(app: &Application, token: &str, method: &str, mut params: Value) -> TestResponse {
+async fn rpc(app: &Application, token: &str, method: &str, params: Value) -> TestResponse {
+    rpc_from(app, Ipv4Addr::LOCALHOST, token, method, params).await
+}
+
+/// The same, sent from `address`.
+async fn rpc_from(app: &Application, address: Ipv4Addr, token: &str, method: &str, mut params: Value) -> TestResponse {
     let mut meta = serde_json::Map::from_iter([
         (VERSION_META.to_owned(), json!("2026-07-28")),
         (CAPABILITIES_META.to_owned(), json!({})),
@@ -24,6 +31,7 @@ async fn rpc(app: &Application, token: &str, method: &str, mut params: Value) ->
     params["_meta"] = Value::Object(meta);
     let mut request = app
         .post("/mcp")
+        .with_ip(address)
         .header("authorization", format!("Bearer {token}"))
         .header("mcp-protocol-version", "2026-07-28")
         .header("mcp-method", method);
@@ -131,11 +139,39 @@ async fn once_guessing_is_stopped_even_a_working_token_waits(app: Application) -
         rpc(&app, "cm_1_guess", "ping", json!({})).await.assert_unauthorized();
     }
 
-    rpc(&app, &token, "ping", json!({})).await.assert_status(429);
+    rpc(&app, &token, "ping", json!({}))
+        .await
+        .assert_status(429)
+        .assert_header("retry-after", "60");
     assert_eq!(McpToken::find_or_fail(id).await?.last_used_at, None);
 
-    app.travel(1.minutes());
+    // The minute counts from the first failure...
+    app.travel(59.seconds());
+    rpc(&app, &token, "ping", json!({})).await.assert_status(429);
+    app.travel(2.seconds());
     rpc(&app, &token, "ping", json!({})).await.assert_ok();
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn working_tokens_dont_count_as_failed_attempts(app: Application) -> laravel::Result<()> {
+    app.freeze_time();
+    let ada = User::named("Ada").await?;
+    let bob = User::named("Bob").await?;
+    let (ada_token, bob_token) = (ada.token(&["notes"], false).await?, bob.token(&["notes"], false).await?);
+    for _ in 0..40 {
+        rpc(&app, &ada_token, "ping", json!({})).await.assert_ok();
+    }
+
+    for _ in 0..30 {
+        rpc(&app, "cm_1_guess", "ping", json!({})).await.assert_unauthorized();
+    }
+    rpc(&app, &bob_token, "ping", json!({})).await.assert_status(429);
+    // ...and every address counts its own...
+    rpc_from(&app, Ipv4Addr::new(192, 0, 2, 7), &bob_token, "ping", json!({}))
+        .await
+        .assert_ok();
 
     Ok(())
 }

@@ -194,7 +194,7 @@ Besides the pages for the tokens, the log and the settings, `vendor/mcp-access/c
 - 2025-11-25 and 2025-06-18 begin with `initialize`; every request after it names its version in `MCP-Protocol-Version`.
 - A version the server doesn't speak gets `400` with `-32022`, the versions it speaks and the one requested. A body that isn't JSON gets `400` with `-32700`.
 
-- A missing, wrong or expired token, or a user who may no longer use MCP, gets `401` with `WWW-Authenticate: Bearer realm="mcp"`, the same for every reason. Failed attempts are limited to 30 a minute per address; past that, nothing is looked up and every request from it gets `429`, even one with a working token, until the minute is over. A request with more than one `Authorization` header gets `401` too: a proxy in between may have read another one.
+- A missing, wrong or expired token, or a user who may no longer use MCP, gets `401` with `WWW-Authenticate: Bearer realm="mcp"`, the same for every reason. Failed attempts are limited to 30 a minute per address, counted before the token is looked up, so tokens sent at once stop at the limit too: past it, nothing is looked up and every request from that address gets `429` with `Retry-After: 60`, even one with a working token, until the minute is over. A working token isn't counted. A request with more than one `Authorization` header gets `401` too: a proxy in between may have read another one.
 - A token makes up to 50 requests a minute, the whole minute at once if need be; past that it gets `429` with `Retry-After`, the seconds until it may go on. Bodies are limited to 256 KB, and a browser's request from another origin gets `403`.
 - A tool the token may not use answers exactly like one that doesn't exist.
 
@@ -313,6 +313,7 @@ After `cargo update`, run `laravel mcp-access:ui` with `ui`, so the pages in `re
 ## Limitations
 
 - **The token limit counts from the first token.** Issuing counts and creates under a lock on the holder's tokens, so requests at the same moment wait for each other. A holder without any token has nothing to lock yet: several first tokens issued at the very same moment may end over a limit below their number.
+- **Failed attempts count in a fixed minute.** The minute starts with the first token an address sends after the last one ended, working or not, and ends all at once, rather than giving attempts back one by one. `Retry-After` is always 60 seconds, the longest the minute can still last, as the cache doesn't tell how much is left. The count lives in the application's default cache store; the memory, database and Redis stores count atomically, so requests at once don't slip past it. With the memory store each process counts on its own.
 - **No sessions, no notifications.** The endpoint answers each request on its own; it sends nothing unasked.
 - **Clients from mid-2025 on.** Protocol version 2025-03-26 isn't offered: a client that speaks only that one, such as one built on the TypeScript SDK before 1.13, gets 2025-11-25 back from `initialize` and stops there with its own message. A request after `initialize` without `MCP-Protocol-Version` gets `400` with `-32020`.
 

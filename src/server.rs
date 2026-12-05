@@ -7,6 +7,7 @@ use laravel::axum::body::Body;
 use laravel::axum::http::HeaderMap;
 use laravel::axum::http::header::AUTHORIZATION;
 use laravel::axum::http::request::Parts;
+use laravel::cache;
 use laravel::db;
 use laravel::feature;
 use laravel::prelude::*;
@@ -33,7 +34,9 @@ const CLIENT_META: &str = "io.modelcontextprotocol/clientInfo";
 const CAPABILITIES_META: &str = "io.modelcontextprotocol/clientCapabilities";
 const SERVER_META: &str = "io.modelcontextprotocol/serverInfo";
 /// Failed tokens an address may send in a minute: no secret of 40 random characters is guessed at that pace.
-const FAILED_ATTEMPTS: u32 = 30;
+const FAILED_ATTEMPTS: i64 = 30;
+/// The minute in which an address's failed tokens count, from its first one.
+const FAILED_ATTEMPTS_WINDOW_SECONDS: i64 = 60;
 
 /// Answers every MCP request at the route [`routes`](crate::routes) gives it.
 pub(crate) async fn serve<U: McpHolder + 'static>(
@@ -283,28 +286,30 @@ fn client<'a>(request: &'a Request, message: Option<&'a Value>) -> Client<'a> {
 ///
 /// # Errors
 ///
-/// `429` after too many failed attempts from the request's address, or when the token or its holder can't be read.
+/// `429` with `Retry-After` after too many failed attempts from the request's address, or when the token or its
+/// holder can't be read.
 async fn authenticate<U: McpHolder>(request: &Request) -> laravel::Result<Option<(McpToken, U)>> {
     let Some(plain) = sole_bearer_token(request) else {
         return Ok(None);
     };
 
-    // Counted only when a token fails, per address: once over the limit nothing is looked up, so guessing stops
-    // instead of only slowing down. Guesses sent at once all pass this check before the first one fails, so a failure
-    // is counted with `attempt`, which counts and checks in one step: past the limit it answers 429, not 401...
-    let attempts = format!("mcp-auth:{}", request.ip());
-    let limit = Limit::per_minute(FAILED_ATTEMPTS);
-    rate_limit::check(&attempts, limit).await??;
+    // Every lookup is counted before it starts, so that guesses sent at once stop at the limit too, and one that
+    // finds a working token is taken back: what stays counted are failures, and those still on their way. Counting
+    // past the limit doesn't make the minute longer...
+    let lookups = format!("mcp-auth:{}", request.ip());
+    if cache::increment_or_add(&lookups, 1, FAILED_ATTEMPTS_WINDOW_SECONDS.seconds()).await? > FAILED_ATTEMPTS {
+        // The cache doesn't tell how much of the minute is left, so this is the longest it can be...
+        return Err(laravel::abort(429).with_header("retry-after", FAILED_ATTEMPTS_WINDOW_SECONDS.to_string()));
+    }
 
     if let Some(token) = McpToken::presented(plain).await?
         // A holder deleted without its tokens is no holder, and the token as wrong as a guess...
         && let Some(user) = U::mcp_holder(&token.holder_type, token.holder_id).await?
         && user.may_use_mcp().await?
     {
+        cache::decrement(&lookups, 1).await?;
         return Ok(Some((token, user)));
     }
-
-    rate_limit::attempt(&attempts, limit).await??;
 
     Ok(None)
 }

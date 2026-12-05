@@ -12,7 +12,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Security
 
-- Guessing tokens now stops: after 30 failed attempts in a minute an address gets `429` before any token is looked up, a working one included, instead of guessing on at full speed with only the failures refused.
+- Guessing tokens now stops, also when the guesses arrive at once: each attempt is counted before its token is looked up, and after 30 failed attempts in a minute an address gets `429` with `Retry-After: 60` without a lookup, a working token included. Before, every guess was looked up and only the failures past the limit were refused. The minute is now a fixed one, starting with an address's first token (see Limitations in the README).
 - A request with more than one `Authorization` header gets `401`: which one counted was the first, while a proxy in between may have read another.
 - The log names who made a change in the browser only for entries made there (`record_from_browser`). A tool with an argument `by`, called through a token, could put any name there.
 - `issue` checks the token's name as the pages show it: trimmed, not empty, at most 255 characters, without control or invisible characters (`NAME_INVISIBLE`), which could hide in it or turn it around on the administrator's page. The console's `mcp-access:issue-token` took any name.
