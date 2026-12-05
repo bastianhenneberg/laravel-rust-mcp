@@ -94,7 +94,9 @@ jobs:
               run: cargo test --no-default-features --locked
 
     # The lockfile holds the newest laravel-rust; Cargo.toml promises the crate works with the oldest it allows,
-    # too. The minimum is read from Cargo.toml, so raising it there moves this job along.
+    # too. The minimum is read from Cargo.toml, so raising it there moves this job along. laravel-rust-cache, the
+    # framework's internal crate the endpoint uses, must have the same requirement: laravel-rust pins it exactly, so
+    # both move together and a change to it shows up here.
     framework-minimum:
         name: laravel-rust minimum
         runs-on: ubuntu-latest
@@ -121,7 +123,7 @@ jobs:
             - name: Use the oldest laravel-rust Cargo.toml allows
               run: |
                   minimum=$(cargo metadata --format-version 1 --no-deps --locked |
-                      jq -r '[.packages[0].dependencies[] | select(.name == "laravel-rust") | .req] | unique
+                      jq -r '[.packages[0].dependencies[] | select(.name == "laravel-rust" or .name == "laravel-rust-cache") | .req] | unique
                           | if length == 1 then .[0] else error("requirements differ: \(.)") end')
                   echo "laravel-rust $minimum"
                   cargo update -p laravel-rust --precise "${minimum#^}"
